@@ -165,6 +165,8 @@
           <select class="hs" id="hotspotColorCode"></select>
           <label class="hs">Caller names</label>
           <div class="hs"><input id="lookupNames" type="checkbox"> look up in the radio's DMR ID database</div>
+          <label class="auto">Start with Windows</label>
+          <div class="auto"><input id="autostart" type="checkbox"> start at logon with the tray icon, without opening the browser</div>
           <label>Transmit lock</label>
           <div><input id="requireTxLock" type="checkbox"> don't run unless the radio's transmitter is locked</div>
           <label></label>
@@ -578,7 +580,19 @@ async function tick() {
   try { render(await api("/api/state")); } catch (e) { $("pill").className = "pill disconnected"; $("pill").textContent = "app not running"; }
   setTimeout(tick, 500);
 }
-loadDevices(); loadAccess(); tick();
+async function loadAutostart() {
+  try {
+    const s = await api("/api/autostart");
+    document.querySelectorAll(".auto").forEach(e => e.hidden = !s.supported);
+    $("autostart").checked = s.enabled;
+  } catch (e) {}
+}
+$("autostart").onchange = async () => {
+  try { await post("/api/autostart", { enabled: $("autostart").checked }); }
+  catch (e) { alert(e.message); }
+  loadAutostart();
+};
+loadDevices(); loadAccess(); loadAutostart(); tick();
 </script>
 </body>
 </html>

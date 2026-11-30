@@ -112,6 +112,10 @@ The unit's label is the talker alias, or the contact name. Fields sent: `key`, `
 (Unix ms), `duration`, `frequency`, `sources` (`[{"src":id,"pos":0,"tag":alias}]`), `audio` (WAV, 8 kHz
 mono 16-bit), `audioName`, `audioType`.
 
+Uploaded files are named the way SDRTrunk names its Rdio Scanner / ThinLine uploads: the call's local start time
+as `yyyyMMdd_HHmmss.SSS`, e.g. `20261129_220913.512.wav`. Local copies keep descriptive names
+(`20261130_042231_TG3100_SRC3123456.wav`).
+
 ## Reliability
 
 - Every upload is written to a spool folder first and deleted only when the server accepts it. Network or
@@ -147,10 +151,23 @@ your phone, over your LAN or a VPN such as NetBird or WireGuard.
 - Windows asks whether to let the program through the firewall the first time: allow the networks you'll use.
 - To keep it on this PC only, untick "allow access from other devices".
 
+## Tray icon and starting with Windows
+
+`rfscanner.exe` is a windowed program: it shows an icon in the notification area (double-click: open the
+dashboard; right-click: open, connect / disconnect, exit; the tooltip shows the link and the call being heard).
+Starting it again while it runs just opens the dashboard of the running copy.
+
+**Settings > Connection > Start with Windows** adds it to your logon programs
+(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) with `-no-browser`: it starts with the tray icon only and
+connects to the radio if "Connect at start" is on. Untick it to remove the entry. It starts at your logon, not
+before; the dashboard on the network is available from then on.
+
+The log is `%APPDATA%\RadioFoundryScanner\rfscanner.log`; started from a command prompt it also prints there.
+
 ## Command line
 
 ```
-rfscanner.exe [-config path] [-listen 0.0.0.0:8095] [-no-browser] [-version]
+rfscanner.exe [-config path] [-listen 0.0.0.0:8095] [-no-browser] [-no-tray] [-version]
 ```
 
 ## Building
@@ -158,7 +175,7 @@ rfscanner.exe [-config path] [-listen 0.0.0.0:8095] [-no-browser] [-version]
 Go 1.22 or later, standard library only:
 
 ```
-GOOS=windows GOARCH=amd64 go build -ldflags "-s -w" -o rfscanner.exe ./cmd/rfscanner
+GOOS=windows GOARCH=amd64 go build -ldflags "-s -w -H windowsgui" -o rfscanner.exe ./cmd/rfscanner
 go test ./...
 ```
 
@@ -194,6 +211,7 @@ go run ./cmd/rfscanner      # radio IP 127.0.0.2, server http://127.0.0.1:3000, 
 | `internal/txguard` | the command allowlist on the radio port |
 | `internal/app` | the connection, talkgroup mapping, the upload spool |
 | `internal/web` | the dashboard, login, HTTPS |
+| `internal/desktop` | tray icon, start with Windows, error boxes (Win32) |
 | `internal/certstore` | finding the newest Let's Encrypt certificate (Windows store via CNG, certbot) |
 
 ## Limits

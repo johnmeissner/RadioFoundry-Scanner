@@ -25,8 +25,8 @@ jobs:
       - name: Build Windows exe
         run: |
           VERSION="${GITHUB_REF_NAME}-$(git rev-parse --short HEAD)"
-          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o dist/rfscanner.exe ./cmd/rfscanner
-          GOOS=windows GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o dist/rfscanner-arm64.exe ./cmd/rfscanner
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=${VERSION}" -o dist/rfscanner.exe ./cmd/rfscanner
+          GOOS=windows GOARCH=arm64 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=${VERSION}" -o dist/rfscanner-arm64.exe ./cmd/rfscanner
       - uses: actions/upload-artifact@v4
         with:
           name: rfscanner-windows

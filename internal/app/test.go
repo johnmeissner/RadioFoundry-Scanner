@@ -28,7 +28,7 @@ func (a *App) TestUpload(index int, tg uint32) (string, error) {
 	}
 	start := time.Now().Add(-2 * time.Second)
 	up := thinline.Upload{Talkgroup: tg, TalkgroupLabel: "RadioFoundry Scanner test", Start: start,
-		Duration: 2 * time.Second, Audio: wav.Encode(pcm, 8000), AudioName: AudioName(start, tg, 0),
+		Duration: 2 * time.Second, Audio: wav.Encode(pcm, 8000), AudioName: UploadName(start),
 		AudioType: "audio/wav"}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

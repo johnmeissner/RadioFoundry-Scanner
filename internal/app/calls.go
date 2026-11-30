@@ -150,7 +150,13 @@ func firstNonEmpty(s ...string) string {
 	return ""
 }
 
-// AudioName is the uploaded file's name.
+// UploadName is the uploaded file's name, the way SDRTrunk names its Rdio Scanner / ThinLine uploads: the
+// recording's local time as yyyyMMdd_HHmmss.SSS (SDRTrunk's TimeStamp.getLongTimeStamp("_")), here with .wav.
+func UploadName(start time.Time) string {
+	return start.Local().Format("20060102_150405.000") + ".wav"
+}
+
+// AudioName is a local copy's file name: time, talkgroup and source.
 func AudioName(start time.Time, tg, src uint32) string {
 	n := start.UTC().Format("20060102_150405") + fmt.Sprintf("_TG%d", tg)
 	if src != 0 {
@@ -220,7 +226,7 @@ func (a *App) callFinished(c *recorder.Call) {
 		TalkgroupTag: cfg.TalkgroupTag, TalkgroupGroup: cfg.TalkgroupGroup,
 		Source: c.Meta.Src, SourceTag: m.SourceTag, FrequencyHz: c.Meta.RxHz,
 		Start: c.Start, Duration: c.Dur, Audio: data,
-		AudioName: AudioName(c.Start, m.Talkgroup, c.Meta.Src), AudioType: "audio/wav",
+		AudioName: UploadName(c.Start), AudioType: "audio/wav",
 	}
 	var states []UploadState
 	for _, s := range cfg.Servers {

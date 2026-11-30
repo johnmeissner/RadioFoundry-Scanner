@@ -2,6 +2,7 @@ package app
 
 import (
 	"testing"
+	"time"
 
 	"github.com/johnmeissner/radiofoundry-scanner/internal/config"
 	"github.com/johnmeissner/radiofoundry-scanner/internal/radio"
@@ -79,5 +80,19 @@ func TestSourceTagChoice(t *testing.T) {
 	cfg.SourceTag = "none"
 	if m := MapCall(cfg, meta("dmr", ci)); m.SourceTag != "" {
 		t.Fatalf("%q", m.SourceTag)
+	}
+}
+
+func TestUploadNameLikeSDRTrunk(t *testing.T) {
+	loc := time.FixedZone("CST", -6*3600)
+	at := time.Date(2026, 11, 29, 22, 9, 13, 512_000_000, loc)
+	if got := UploadName(at.In(time.Local)); got != at.In(time.Local).Format("20060102_150405")+".512.wav" {
+		t.Fatalf("got %q", got)
+	}
+	old := time.Local
+	time.Local = loc
+	defer func() { time.Local = old }()
+	if got := UploadName(at.UTC()); got != "20261129_220913.512.wav" {
+		t.Fatalf("got %q, want 20261129_220913.512.wav (local time)", got)
 	}
 }

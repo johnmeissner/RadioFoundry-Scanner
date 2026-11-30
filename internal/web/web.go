@@ -12,6 +12,7 @@ import (
 
 	"github.com/johnmeissner/radiofoundry-scanner/internal/app"
 	"github.com/johnmeissner/radiofoundry-scanner/internal/config"
+	"github.com/johnmeissner/radiofoundry-scanner/internal/desktop"
 )
 
 //go:embed index.html
@@ -69,6 +70,19 @@ func Handler(a *app.App, s *Server) http.Handler {
 		writeJSON(w, map[string]any{"local": au.Local(r), "listen": cfg.Listen, "https": cfg.HTTPS,
 			"passwordSet": cfg.PasswordHash != "", "localNoPassword": cfg.LocalNoPassword, "urls": s.URLs(),
 			"cert": s.CertInfo()})
+	})
+	mux.HandleFunc("/api/autostart", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			var body struct{ Enabled bool }
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if err := desktop.SetAutostart(body.Enabled); err != nil {
+				httpErr(w, err)
+				return
+			}
+			a.Log.Infof("start with Windows: %v", body.Enabled)
+		}
+		on, cmd := desktop.AutostartEnabled()
+		writeJSON(w, map[string]any{"supported": desktop.Supported, "enabled": on, "command": cmd})
 	})
 	mux.HandleFunc("/api/password", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
