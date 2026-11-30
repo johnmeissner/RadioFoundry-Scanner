@@ -2,7 +2,8 @@
 // to ThinLine Radio (Rdio Scanner) servers. Open the dashboard at http://127.0.0.1:8095.
 //
 // On Windows it's a windowed program with a notification area icon; started from a command prompt it writes its
-// log there too. -no-browser (what the start-at-logon entry uses) starts it without opening the dashboard.
+// log there too. It never opens a browser by itself: open the dashboard from the tray icon, or pass -open-browser.
+// -no-browser marks a start at logon (the logon entry uses it).
 package main
 
 import (
@@ -50,7 +51,8 @@ func main() {
 	console := desktop.AttachConsole()
 	cfgPath := flag.String("config", "", "settings file (default: "+filepath.Join(config.Dir(), "config.json")+")")
 	listen := flag.String("listen", "", "dashboard address, overrides the setting (e.g. 0.0.0.0:8095 for the LAN)")
-	noBrowser := flag.Bool("no-browser", false, "don't open the dashboard in the browser (start at logon uses this)")
+	noBrowser := flag.Bool("no-browser", false, "started at logon (the logon entry uses this; the browser is never opened anyway)")
+	openAtStart := flag.Bool("open-browser", false, "open the dashboard in the browser at start")
 	noTray := flag.Bool("no-tray", false, "no notification area icon (Windows)")
 	showVersion := flag.Bool("version", false, "print the version")
 	flag.BoolVar(&service, "service", false, "started at boot by the scheduled task: no tray, browser or dialogs")
@@ -103,7 +105,7 @@ func main() {
 		// already running? then just show its dashboard
 		if existing, hasTray := runningInstance(cfg); existing != "" {
 			log.Printf("already running at %s", existing)
-			if !*noBrowser {
+			if *openAtStart {
 				openBrowser(existing)
 			}
 			// the copy started at boot has no tray icon: this one becomes it
@@ -157,7 +159,7 @@ func main() {
 			defer tray.Close()
 		}
 	}
-	if !*noBrowser {
+	if *openAtStart && !service {
 		open()
 	}
 

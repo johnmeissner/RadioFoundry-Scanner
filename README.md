@@ -5,8 +5,8 @@ each call with its DMR details (radio ID, talkgroup, contact names, talker alias
 more [ThinLine Radio](https://github.com/Thinline-Dynamic-Solutions/ThinLineRadio) servers (it also works
 with Rdio Scanner, which uses the same upload API).
 
-It's one `rfscanner.exe` with nothing to install. It runs a dashboard in your browser at
-<http://127.0.0.1:8095>.
+It's one `rfscanner.exe` with nothing to install. It runs a dashboard at <http://127.0.0.1:8095>. It never
+opens a browser by itself: double-click its tray icon, or go to that address.
 
 ## How it gets the audio and call data
 
@@ -157,7 +157,8 @@ your phone, over your LAN or a VPN such as NetBird or WireGuard.
 
 `rfscanner.exe` is a windowed program: it shows an icon in the notification area (double-click: open the
 dashboard; right-click: open, connect / disconnect, exit; the tooltip shows the link and the call being heard).
-Starting it again while it runs just opens the dashboard of the running copy.
+Starting it again while it runs does nothing (the running copy carries on). It never opens a browser by itself;
+`-open-browser` makes it open the dashboard at start.
 
 Settings > Connection:
 
@@ -167,7 +168,7 @@ Settings > Connection:
   Running as SYSTEM, it can read Let's Encrypt keys kept for the machine. When you log in, a tray icon joins the
   copy started at boot (its Exit stops that copy until the next boot). Serial mode's sound card capture may not
   work at boot, before a user session; USB network and MMDVM hotspot modes do.
-- **Start at logon**: starts with your logon, tray icon only, no browser.
+- **Start at logon**: starts with your logon, tray icon only.
 - **Keep this PC from sleeping** (on by default): a sleeping PC stops listening.
 
 Turning either start option on removes Windows' "downloaded from the internet" mark from the exe, which can
@@ -178,7 +179,7 @@ The log is `%APPDATA%\RadioFoundryScanner\rfscanner.log`; started from a command
 ## Command line
 
 ```
-rfscanner.exe [-config path] [-listen 0.0.0.0:8095] [-no-browser] [-no-tray] [-service] [-version]
+rfscanner.exe [-config path] [-listen 0.0.0.0:8095] [-open-browser] [-no-tray] [-service] [-version]
 ```
 
 ## Building
