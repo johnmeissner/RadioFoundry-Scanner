@@ -42,6 +42,10 @@ type Server struct {
 	certInfo certstore.Info
 	certKey  string // the settings the certificate was chosen with
 	refresh  sync.Once
+
+	// Set by main: whether this copy shows a tray icon, and how to quit it.
+	HasTray bool
+	Quit    func()
 }
 
 // NewServer makes the dashboard server.
@@ -89,6 +93,7 @@ func (s *Server) listen(addr string, https bool) error {
 func (s *Server) loadCertificate() error {
 	cfg := s.a.Store.Get()
 	key := cfg.HTTPSCert + "|" + cfg.HTTPSHost
+	why := ""
 	if cfg.HTTPSCert == "letsencrypt" {
 		c, info, err := certstore.Load(cfg.HTTPSHost)
 		if err == nil {
@@ -104,6 +109,7 @@ func (s *Server) loadCertificate() error {
 			return nil
 		}
 		s.a.Log.Warnf("dashboard: %v; using a self-signed certificate", err)
+		why = err.Error()
 	}
 	c, err := s.certificate()
 	if err != nil {
@@ -113,8 +119,8 @@ func (s *Server) loadCertificate() error {
 	leaf, _ := x509.ParseCertificate(c.Certificate[0])
 	info := certstore.Info{Subject: leaf.Subject.CommonName, Issuer: "self-signed", NotAfter: leaf.NotAfter,
 		Source: filepath.Join(cfg.DataDir, "dashboard-cert.pem")}
-	if cfg.HTTPSCert == "letsencrypt" {
-		info.Source += " (no usable Let's Encrypt certificate found)"
+	if why != "" {
+		info.Source += ". Let's Encrypt certificate not used: " + why
 	}
 	s.mu.Lock()
 	s.certInfo, s.certKey = info, key

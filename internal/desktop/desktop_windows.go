@@ -6,10 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 )
 
@@ -402,6 +406,9 @@ func SetAutostart(on bool) error {
 	if err != nil {
 		return err
 	}
+	if exe, err := os.Executable(); err == nil {
+		unblock(exe)
+	}
 	data, _ := syscall.UTF16FromString(cmd)
 	if r, _, _ := procRegSetValueExW.Call(k, uintptr(unsafe.Pointer(name)), 0, regSZ,
 		uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)*2)); r != 0 {
@@ -412,3 +419,191 @@ func SetAutostart(on bool) error {
 
 // Supported reports the desktop features exist here.
 const Supported = true
+
+// --- start at boot: a scheduled task that runs as SYSTEM ---
+
+// TaskName is the scheduled task's name.
+const TaskName = "RadioFoundry Scanner"
+
+var (
+	procShellExecuteExW     = shell32.NewProc("ShellExecuteExW")
+	procWaitForSingleObject = kernel32.NewProc("WaitForSingleObject")
+	procGetExitCodeProcess  = kernel32.NewProc("GetExitCodeProcess")
+	procCloseHandle         = kernel32.NewProc("CloseHandle")
+	procSetThreadExecState  = kernel32.NewProc("SetThreadExecutionState")
+	procGetCurrentProcess   = kernel32.NewProc("GetCurrentProcess")
+	procOpenProcessToken    = advapi32.NewProc("OpenProcessToken")
+	procGetTokenInformation = advapi32.NewProc("GetTokenInformation")
+)
+
+const createNoWindow = 0x08000000
+
+func hiddenCmd(name string, args ...string) *exec.Cmd {
+	c := exec.Command(name, args...)
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+	return c
+}
+
+// Elevated reports the program runs with administrator rights (or as SYSTEM).
+func Elevated() bool {
+	var tok syscall.Token
+	cur, _, _ := procGetCurrentProcess.Call()
+	if r, _, _ := procOpenProcessToken.Call(cur, 0x0008 /* TOKEN_QUERY */, uintptr(unsafe.Pointer(&tok))); r == 0 {
+		return false
+	}
+	defer tok.Close()
+	var elevation, size uint32
+	r, _, _ := procGetTokenInformation.Call(uintptr(tok), 20 /* TokenElevation */, uintptr(unsafe.Pointer(&elevation)), 4,
+		uintptr(unsafe.Pointer(&size)))
+	return r != 0 && elevation != 0
+}
+
+// BootTaskInstalled reports whether the start-at-boot task exists.
+func BootTaskInstalled() bool {
+	return hiddenCmd("schtasks", "/Query", "/TN", TaskName).Run() == nil
+}
+
+func xmlEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(s)
+}
+
+// bootTaskXML: at boot (5 s after), as SYSTEM, no time limit, also on battery, restarted if it fails.
+func bootTaskXML(exe, args string) string {
+	return `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>RadioFoundry Scanner: records radio calls and uploads them to ThinLine Radio. Runs at boot, before anyone logs in.</Description></RegistrationInfo>
+  <Triggers><BootTrigger><Enabled>true</Enabled><Delay>PT5S</Delay></BootTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>5</Priority>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>` + xmlEscape(exe) + `</Command><Arguments>` + xmlEscape(args) + `</Arguments></Exec></Actions>
+</Task>
+`
+}
+
+// runSchtasks runs schtasks, asking for administrator rights (the UAC prompt) when needed.
+func runSchtasks(args string) error {
+	if Elevated() {
+		out, err := hiddenCmd("schtasks", splitArgs(args)...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("schtasks: %v: %s", err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	type shellExecuteInfo struct {
+		Size        uint32
+		Mask        uint32
+		Hwnd        uintptr
+		Verb        *uint16
+		File        *uint16
+		Parameters  *uint16
+		Directory   *uint16
+		Show        int32
+		InstApp     uintptr
+		IDList      uintptr
+		Class       *uint16
+		KeyClass    uintptr
+		HotKey      uint32
+		IconMonitor uintptr
+		Process     uintptr
+	}
+	verb, _ := syscall.UTF16PtrFromString("runas")
+	file, _ := syscall.UTF16PtrFromString("schtasks.exe")
+	params, _ := syscall.UTF16PtrFromString(args)
+	sei := shellExecuteInfo{Verb: verb, File: file, Parameters: params, Show: 0, Mask: 0x40 | 0x100}
+	sei.Size = uint32(unsafe.Sizeof(sei))
+	if r, _, e := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&sei))); r == 0 {
+		if en, ok := e.(syscall.Errno); ok && en == 1223 {
+			return errors.New("administrator permission was refused")
+		}
+		return fmt.Errorf("asking for administrator rights: %v", e)
+	}
+	defer procCloseHandle.Call(sei.Process)
+	procWaitForSingleObject.Call(sei.Process, 60000)
+	var code uint32
+	procGetExitCodeProcess.Call(sei.Process, uintptr(unsafe.Pointer(&code)))
+	if code != 0 {
+		return fmt.Errorf("schtasks failed (exit code %d)", code)
+	}
+	return nil
+}
+
+// splitArgs splits a command line made by this package (quoted paths, no escapes).
+func splitArgs(s string) []string {
+	var out []string
+	var cur strings.Builder
+	quoted := false
+	for _, r := range s {
+		switch {
+		case r == '"':
+			quoted = !quoted
+		case r == ' ' && !quoted:
+			if cur.Len() > 0 {
+				out = append(out, cur.String())
+				cur.Reset()
+			}
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	if cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
+// SetBootTask installs or removes the start-at-boot task for this exe and settings file.
+func SetBootTask(on bool, configPath string) error {
+	if !on {
+		if !BootTaskInstalled() {
+			return nil
+		}
+		return runSchtasks(`/Delete /TN "` + TaskName + `" /F`)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	unblock(exe)
+	args := fmt.Sprintf(`-config "%s" -no-browser -no-tray -service`, configPath)
+	x := bootTaskXML(exe, args)
+	u := utf16.Encode([]rune(x))
+	b := []byte{0xFF, 0xFE}
+	for _, c := range u {
+		b = append(b, byte(c), byte(c>>8))
+	}
+	f := filepath.Join(os.TempDir(), "rfscanner-task.xml")
+	if err := os.WriteFile(f, b, 0o644); err != nil {
+		return err
+	}
+	defer os.Remove(f)
+	return runSchtasks(`/Create /TN "` + TaskName + `" /XML "` + f + `" /F`)
+}
+
+// unblock removes the "downloaded from the internet" mark, which can stop an unattended start at a
+// security prompt.
+func unblock(exe string) { _ = os.Remove(exe + ":Zone.Identifier") }
+
+// KeepAwake stops Windows sleeping while the program runs (the display may still turn off).
+func KeepAwake() {
+	go func() {
+		runtime.LockOSThread()
+		procSetThreadExecState.Call(0x80000000 | 0x00000001) // ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+		select {}
+	}()
+}

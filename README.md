@@ -145,29 +145,40 @@ your phone, over your LAN or a VPN such as NetBird or WireGuard.
   among several certificates. Open the dashboard by the certificate's name (e.g. `https://scanner.example.com:8095`):
   by IP address the browser will warn about the name. With no usable Let's Encrypt certificate, or with
   "Self-signed" chosen, the program makes its own.
-  - A key in `LocalMachine` is readable only by administrators and the account that created it. Run the program
-    as that account, or give your account read access: `certlm.msc` > the certificate > All Tasks > Manage
-    Private Keys.
+  - A key in `LocalMachine` is readable only by administrators, SYSTEM and the account that created it: use
+    **Start at boot** (runs as SYSTEM), or give your account read access: `certlm.msc` > the certificate > All
+    Tasks > Manage Private Keys. Keys kept by the older CryptoAPI providers (common for RSA from win-acme and
+    IIS) are opened through CNG's software key storage provider.
+  - When a certificate isn't used, Settings > Remote says which ones were found and why each was skipped.
 - Windows asks whether to let the program through the firewall the first time: allow the networks you'll use.
 - To keep it on this PC only, untick "allow access from other devices".
 
-## Tray icon and starting with Windows
+## Tray icon, starting at boot, staying awake
 
 `rfscanner.exe` is a windowed program: it shows an icon in the notification area (double-click: open the
 dashboard; right-click: open, connect / disconnect, exit; the tooltip shows the link and the call being heard).
 Starting it again while it runs just opens the dashboard of the running copy.
 
-**Settings > Connection > Start with Windows** adds it to your logon programs
-(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) with `-no-browser`: it starts with the tray icon only and
-connects to the radio if "Connect at start" is on. Untick it to remove the entry. It starts at your logon, not
-before; the dashboard on the network is available from then on.
+Settings > Connection:
+
+- **Start at boot**: a scheduled task (`RadioFoundry Scanner`, Task Scheduler) starts it at boot as SYSTEM,
+  before anyone logs in, with your settings file. Windows asks for administrator permission once. The task has no
+  time limit (Task Scheduler stops tasks after 3 days by default), runs on battery, and is restarted if it fails.
+  Running as SYSTEM, it can read Let's Encrypt keys kept for the machine. When you log in, a tray icon joins the
+  copy started at boot (its Exit stops that copy until the next boot). Serial mode's sound card capture may not
+  work at boot, before a user session; USB network and MMDVM hotspot modes do.
+- **Start at logon**: starts with your logon, tray icon only, no browser.
+- **Keep this PC from sleeping** (on by default): a sleeping PC stops listening.
+
+Turning either start option on removes Windows' "downloaded from the internet" mark from the exe, which can
+otherwise hold an unattended start at a security prompt.
 
 The log is `%APPDATA%\RadioFoundryScanner\rfscanner.log`; started from a command prompt it also prints there.
 
 ## Command line
 
 ```
-rfscanner.exe [-config path] [-listen 0.0.0.0:8095] [-no-browser] [-no-tray] [-version]
+rfscanner.exe [-config path] [-listen 0.0.0.0:8095] [-no-browser] [-no-tray] [-service] [-version]
 ```
 
 ## Building

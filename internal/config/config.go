@@ -63,6 +63,8 @@ type Config struct {
 	HTTPSHost       string `json:"httpsHost"`       // optional: only certificates for this name
 	PasswordHash    string `json:"passwordHash"`    // set from the dashboard; never sent to the browser
 	LocalNoPassword bool   `json:"localNoPassword"` // this PC (127.0.0.1) doesn't need the password
+
+	KeepAwake bool `json:"keepAwake"` // stop Windows sleeping while the program runs
 }
 
 // Default is a first run's configuration.
@@ -75,7 +77,7 @@ func Default() Config {
 		UploadDMRGroup: true, PrivateCalls: "skip", SkipEncrypted: true,
 		FMCalls: "channel", FMOffset: 90000, SourceTag: "alias",
 		MinDurationMs: 500, HangTimeMs: 700, PreRollMs: 400, Normalize: true, MaxGain: 8,
-		KeepLocal: true, Listen: "0.0.0.0:8095", LocalNoPassword: true, HTTPSCert: "letsencrypt",
+		KeepLocal: true, Listen: "0.0.0.0:8095", LocalNoPassword: true, HTTPSCert: "letsencrypt", KeepAwake: true,
 	}
 }
 
@@ -103,6 +105,9 @@ type Store struct {
 func Open(path string) (*Store, error) {
 	if path == "" {
 		path = filepath.Join(Dir(), "config.json")
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs // the start-at-boot task gets this path
 	}
 	s := &Store{path: path, cfg: Default()}
 	b, err := os.ReadFile(path)

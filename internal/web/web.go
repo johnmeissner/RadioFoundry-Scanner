@@ -69,20 +69,52 @@ func Handler(a *app.App, s *Server) http.Handler {
 		cfg := a.Store.Get()
 		writeJSON(w, map[string]any{"local": au.Local(r), "listen": cfg.Listen, "https": cfg.HTTPS,
 			"passwordSet": cfg.PasswordHash != "", "localNoPassword": cfg.LocalNoPassword, "urls": s.URLs(),
-			"cert": s.CertInfo()})
+			"cert": s.CertInfo(), "tray": s.HasTray})
 	})
 	mux.HandleFunc("/api/autostart", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			var body struct{ Enabled bool }
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			if err := desktop.SetAutostart(body.Enabled); err != nil {
-				httpErr(w, err)
-				return
+			var body struct {
+				Logon *bool `json:"logon"`
+				Boot  *bool `json:"boot"`
 			}
-			a.Log.Infof("start with Windows: %v", body.Enabled)
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Logon != nil {
+				if err := desktop.SetAutostart(*body.Logon); err != nil {
+					httpErr(w, err)
+					return
+				}
+				a.Log.Infof("start at logon: %v", *body.Logon)
+			}
+			if body.Boot != nil {
+				if !desktop.Elevated() && !isLoopback(r) {
+					httpErr(w, fmt.Errorf("change start-at-boot on the PC itself: Windows asks there for administrator permission"))
+					return
+				}
+				if err := desktop.SetBootTask(*body.Boot, a.Store.Path()); err != nil {
+					httpErr(w, err)
+					return
+				}
+				a.Log.Infof("start at boot (scheduled task %q, as SYSTEM): %v", desktop.TaskName, *body.Boot)
+				if *body.Boot {
+					// the tray icon at logon attaches to the copy started at boot
+					_ = desktop.SetAutostart(true)
+				}
+			}
 		}
-		on, cmd := desktop.AutostartEnabled()
-		writeJSON(w, map[string]any{"supported": desktop.Supported, "enabled": on, "command": cmd})
+		logon, cmd := desktop.AutostartEnabled()
+		writeJSON(w, map[string]any{"supported": desktop.Supported, "logon": logon, "command": cmd,
+			"boot": desktop.BootTaskInstalled(), "elevated": desktop.Elevated(), "local": isLoopback(r)})
+	})
+	mux.HandleFunc("/api/quit", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+			return
+		}
+		writeJSON(w, ok())
+		a.Log.Infof("quit requested from %s", clientIP(r))
+		if s.Quit != nil {
+			go s.Quit()
+		}
 	})
 	mux.HandleFunc("/api/password", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -108,7 +140,11 @@ func Handler(a *app.App, s *Server) http.Handler {
 		w.Write(indexHTML)
 	})
 	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
-		st := a.State(100)
+		n := 100
+		if v, err := strconv.Atoi(r.URL.Query().Get("calls")); err == nil && v >= 0 && v < 100 {
+			n = v
+		}
+		st := a.State(n)
 		st.Config = publicConfig(st.Config)
 		writeJSON(w, st)
 	})
@@ -150,6 +186,9 @@ func Handler(a *app.App, s *Server) http.Handler {
 			return
 		}
 		a.Log.Infof("settings saved")
+		if c.KeepAwake && !old.KeepAwake {
+			desktop.KeepAwake()
+		}
 		if c.Mode != old.Mode || c.RadioIP != old.RadioIP || c.SerialPort != old.SerialPort ||
 			c.AudioDevice != old.AudioDevice || c.PollMs != old.PollMs || c.HangTimeMs != old.HangTimeMs ||
 			c.MinDurationMs != old.MinDurationMs || c.PreRollMs != old.PreRollMs {
@@ -247,6 +286,11 @@ func guard(h http.Handler) http.Handler {
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+func isLoopback(r *http.Request) bool {
+	ip := clientIP(r)
+	return ip != nil && ip.IsLoopback()
 }
 
 func ok() map[string]string { return map[string]string{"ok": "ok"} }

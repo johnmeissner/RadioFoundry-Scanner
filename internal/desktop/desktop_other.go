@@ -17,3 +17,12 @@ func AttachConsole() bool                   { return true }
 func AutostartEnabled() (bool, string)      { return false, "" }
 func SetAutostart(on bool) error            { return errors.New("starting at logon is set up on Windows only") }
 func StartupCommand() (string, error)       { return "", errors.New("Windows only") }
+
+const TaskName = "RadioFoundry Scanner"
+
+func Elevated() bool          { return false }
+func BootTaskInstalled() bool { return false }
+func SetBootTask(on bool, configPath string) error {
+	return errors.New("start at boot is set up on Windows only")
+}
+func KeepAwake() {}

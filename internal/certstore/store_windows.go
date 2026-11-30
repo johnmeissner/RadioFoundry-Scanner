@@ -25,6 +25,9 @@ var (
 	crypt32                            = syscall.NewLazyDLL("crypt32.dll")
 	procCryptAcquireCertificatePrivKey = crypt32.NewProc("CryptAcquireCertificatePrivateKey")
 	procCertDuplicateContext           = crypt32.NewProc("CertDuplicateCertificateContext")
+	procCertGetContextProperty         = crypt32.NewProc("CertGetCertificateContextProperty")
+	procNCryptOpenStorageProvider      = ncrypt.NewProc("NCryptOpenStorageProvider")
+	procNCryptOpenKey                  = ncrypt.NewProc("NCryptOpenKey")
 	ncrypt                             = syscall.NewLazyDLL("ncrypt.dll")
 	procNCryptSignHash                 = ncrypt.NewProc("NCryptSignHash")
 	procNCryptFreeObject               = ncrypt.NewProc("NCryptFreeObject")
@@ -84,6 +87,7 @@ type candidate struct {
 func load(host string) (*tls.Certificate, Info, error) {
 	now := time.Now()
 	var cands []candidate
+	var notes []string
 	for _, s := range certStores {
 		h, err := openStore(s.location, s.name)
 		if err != nil {
@@ -96,7 +100,11 @@ func load(host string) (*tls.Certificate, Info, error) {
 				break
 			}
 			c, err := x509.ParseCertificate(certBytes(ctx))
-			if err != nil || !usable(c, host, now) {
+			if err != nil || !IsLetsEncrypt(c) {
+				continue
+			}
+			if why := unusableReason(c, host, now); why != "" {
+				notes = append(notes, fmt.Sprintf("%s in %s: %s", c.Subject.CommonName, s.label, why))
 				continue
 			}
 			r, _, _ := procCertDuplicateContext.Call(uintptr(unsafe.Pointer(ctx)))
@@ -116,7 +124,10 @@ func load(host string) (*tls.Certificate, Info, error) {
 		}
 	}()
 	if len(cands) == 0 {
-		return nil, Info{}, ErrNone
+		if len(notes) > 0 {
+			return nil, Info{}, fmt.Errorf("%w (%s)", ErrNone, strings.Join(notes, "; "))
+		}
+		return nil, Info{}, fmt.Errorf("%w in LocalMachine\\WebHosting, LocalMachine\\My or CurrentUser\\My", ErrNone)
 	}
 	sort.Slice(cands, func(i, j int) bool { return cands[i].leaf.NotBefore.After(cands[j].leaf.NotBefore) })
 	var errs []string
@@ -135,9 +146,8 @@ func load(host string) (*tls.Certificate, Info, error) {
 		cert := &tls.Certificate{Certificate: chain, PrivateKey: signer, Leaf: c.leaf}
 		return cert, describe(c.leaf, "Windows certificate store, "+c.store), nil
 	}
-	return nil, Info{}, fmt.Errorf("found Let's Encrypt certificates but couldn't use their private keys (%s); "+
-		"run RadioFoundry Scanner as the account the key belongs to, or as administrator, or give it read access "+
-		"to the key (certlm.msc > the certificate > All Tasks > Manage Private Keys)", strings.Join(errs, "; "))
+	return nil, Info{}, fmt.Errorf("found Let's Encrypt certificates but couldn't use their private keys: %s",
+		strings.Join(append(errs, notes...), "; "))
 }
 
 // intermediates walks up from leaf through the CA and My stores, stopping before the self-signed root.
@@ -201,11 +211,17 @@ func newSigner(ctx *syscall.CertContext, pub crypto.PublicKey) (*signer, error) 
 	r, _, e := procCryptAcquireCertificatePrivKey.Call(uintptr(unsafe.Pointer(ctx)),
 		cryptAcquireSilent|cryptAcquireOnlyNCryptKey, 0, uintptr(unsafe.Pointer(&key)),
 		uintptr(unsafe.Pointer(&spec)), uintptr(unsafe.Pointer(&mustFree)))
-	if r == 0 {
-		return nil, fmt.Errorf("private key: %v", e)
-	}
-	if spec != certNCryptKeySpec {
-		return nil, fmt.Errorf("private key is not a CNG key")
+	if r == 0 || spec != certNCryptKeySpec {
+		// A key kept by a legacy CryptoAPI provider (as win-acme and IIS often store RSA keys): CNG's software
+		// key storage provider opens those containers too.
+		k, err := openLegacyKey(ctx)
+		if err != nil {
+			if r == 0 {
+				return nil, fmt.Errorf("private key: %s; %v", errText(e), err)
+			}
+			return nil, err
+		}
+		key, mustFree = k, 1
 	}
 	s := &signer{key: key, ctx: ctx, pub: pub} // the key handle is freed with the signer when mustFree says so
 	runtime.SetFinalizer(s, func(s *signer) {
@@ -218,6 +234,79 @@ func newSigner(ctx *syscall.CertContext, pub crypto.PublicKey) (*signer, error) 
 }
 
 func (s *signer) Public() crypto.PublicKey { return s.pub }
+
+// cryptKeyProvInfo is CRYPT_KEY_PROV_INFO.
+type cryptKeyProvInfo struct {
+	ContainerName *uint16
+	ProvName      *uint16
+	ProvType      uint32
+	Flags         uint32
+	ProvParams    uint32
+	ProvParam     uintptr
+	KeySpec       uint32
+}
+
+const (
+	certKeyProvInfoPropID = 2
+	cryptMachineKeyset    = 0x20
+	ncryptMachineKeyFlag  = 0x20
+)
+
+// openLegacyKey opens the certificate's CryptoAPI key container through the Microsoft Software Key Storage
+// Provider (CNG key interop), so it can sign with PSS as TLS 1.3 needs.
+func openLegacyKey(ctx *syscall.CertContext) (uintptr, error) {
+	var size uint32
+	if r, _, e := procCertGetContextProperty.Call(uintptr(unsafe.Pointer(ctx)), certKeyProvInfoPropID, 0,
+		uintptr(unsafe.Pointer(&size))); r == 0 {
+		return 0, fmt.Errorf("the certificate has no private key on this PC (%s)", errText(e))
+	}
+	buf := make([]uint64, (size+7)/8) // aligned for the pointers inside
+	if r, _, e := procCertGetContextProperty.Call(uintptr(unsafe.Pointer(ctx)), certKeyProvInfoPropID,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size))); r == 0 {
+		return 0, fmt.Errorf("reading the key's location: %s", errText(e))
+	}
+	info := (*cryptKeyProvInfo)(unsafe.Pointer(&buf[0]))
+	ksp, _ := syscall.UTF16PtrFromString("Microsoft Software Key Storage Provider")
+	var prov uintptr
+	if r, _, _ := procNCryptOpenStorageProvider.Call(uintptr(unsafe.Pointer(&prov)), uintptr(unsafe.Pointer(ksp)), 0); r != 0 {
+		return 0, fmt.Errorf("opening the key storage provider: %s", hresultText(r))
+	}
+	defer procNCryptFreeObject.Call(prov)
+	flags := uintptr(ncryptSilent)
+	if info.Flags&cryptMachineKeyset != 0 {
+		flags |= ncryptMachineKeyFlag
+	}
+	var key uintptr
+	r, _, _ := procNCryptOpenKey.Call(prov, uintptr(unsafe.Pointer(&key)), uintptr(unsafe.Pointer(info.ContainerName)),
+		uintptr(info.KeySpec), flags)
+	runtime.KeepAlive(buf)
+	if r != 0 {
+		return 0, fmt.Errorf("opening the private key: %s", hresultText(r))
+	}
+	return key, nil
+}
+
+func errText(e error) string {
+	if en, ok := e.(syscall.Errno); ok {
+		return hresultText(uintptr(en))
+	}
+	return fmt.Sprint(e)
+}
+
+// hresultText names the errors seen here, with what to do.
+func hresultText(r uintptr) string {
+	switch uint32(r) {
+	case 0x80070005, 5, 0x80090010:
+		return "access denied: this account can't read the key (run at boot as SYSTEM, or grant access in certlm.msc > Manage Private Keys)"
+	case 0x80090016:
+		return "key not found"
+	case 0x8009200B:
+		return "no private key with the certificate"
+	case 0x80090014, 0x80090009:
+		return "unsupported key provider"
+	}
+	return fmt.Sprintf("error 0x%08X", uint32(r))
+}
 
 func hashName(h crypto.Hash) (string, error) {
 	switch h {

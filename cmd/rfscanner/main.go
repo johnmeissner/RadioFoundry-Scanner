@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -20,6 +21,8 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -31,10 +34,15 @@ import (
 
 var version = "dev"
 
+// service: started at boot by the scheduled task, as SYSTEM, with nobody to show anything to.
+var service bool
+
 func fatal(f string, args ...any) {
 	msg := fmt.Sprintf(f, args...)
 	log.Print(msg)
-	desktop.Alert("RadioFoundry Scanner", msg)
+	if !service { // a message box in the boot session would wait forever, unseen
+		desktop.Alert("RadioFoundry Scanner", msg)
+	}
 	os.Exit(1)
 }
 
@@ -45,7 +53,11 @@ func main() {
 	noBrowser := flag.Bool("no-browser", false, "don't open the dashboard in the browser (start at logon uses this)")
 	noTray := flag.Bool("no-tray", false, "no notification area icon (Windows)")
 	showVersion := flag.Bool("version", false, "print the version")
+	flag.BoolVar(&service, "service", false, "started at boot by the scheduled task: no tray, browser or dialogs")
 	flag.Parse()
+	if service {
+		*noBrowser, *noTray = true, true
+	}
 	if *showVersion {
 		fmt.Println("rfscanner", version)
 		return
@@ -70,14 +82,33 @@ func main() {
 	}
 	log.Printf("RadioFoundry Scanner %s", version)
 
+	// Started at logon while the start-at-boot task is set up: let the copy started at boot run things, and be
+	// its tray icon.
+	if *noBrowser && !service && !*noTray && desktop.Supported && desktop.BootTaskInstalled() {
+		for i := 0; i < 45; i++ {
+			if existing, hasTray := runningInstance(cfg); existing != "" {
+				if !hasTray {
+					companion(existing)
+				}
+				return
+			}
+			time.Sleep(2 * time.Second)
+		}
+		log.Printf("the copy started at boot isn't running: starting here")
+	}
+
 	a := app.New(store)
 	srv := web.NewServer(a)
 	if err := srv.Start(); err != nil {
 		// already running? then just show its dashboard
-		if existing := runningInstance(cfg); existing != "" {
+		if existing, hasTray := runningInstance(cfg); existing != "" {
 			log.Printf("already running at %s", existing)
 			if !*noBrowser {
 				openBrowser(existing)
+			}
+			// the copy started at boot has no tray icon: this one becomes it
+			if !hasTray && !service && !*noTray && desktop.Supported {
+				companion(existing)
 			}
 			return
 		}
@@ -90,10 +121,18 @@ func main() {
 	if store.Get().PasswordHash == "" && len(urls) > 1 {
 		a.Log.Warnf("dashboard: other devices can't log in until you set a password (Settings > Remote)")
 	}
-	a.Start()
-
+	if cfg.KeepAwake {
+		desktop.KeepAwake()
+	}
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
+	srv.Quit = func() { quit <- os.Interrupt }
+	srv.HasTray = desktop.Supported && !*noTray
+	if service {
+		log.Printf("started at boot (scheduled task), as %s", os.Getenv("USERNAME"))
+	}
+	a.Start()
+
 	open := func() { openBrowser(localURL(srv)) }
 	if desktop.Supported && !*noTray {
 		tray, err := desktop.StartTray(desktop.Callbacks{
@@ -143,14 +182,18 @@ func localURL(srv *web.Server) string {
 	return urls[0]
 }
 
-// runningInstance returns the dashboard address of a copy already running with these settings, if any.
-func runningInstance(cfg config.Config) string {
+// localClient talks to a copy on this PC (its certificate is for a name, not 127.0.0.1).
+var localClient = &http.Client{Timeout: 3 * time.Second,
+	Transport: &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+
+// runningInstance returns the dashboard address of a copy already running with these settings, if any, and
+// whether it shows its own tray icon.
+func runningInstance(cfg config.Config) (string, bool) {
 	_, port, err := net.SplitHostPort(cfg.Listen)
 	if err != nil {
-		return ""
+		return "", false
 	}
-	client := &http.Client{Timeout: 2 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} // only asks localhost
+	client := localClient
 	schemes := []string{"http", "https"}
 	if cfg.HTTPS {
 		schemes = []string{"https", "http"}
@@ -161,12 +204,74 @@ func runningInstance(cfg config.Config) string {
 		if err != nil {
 			continue
 		}
+		var acc struct{ Tray bool }
+		_ = json.NewDecoder(resp.Body).Decode(&acc)
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusUnauthorized {
-			return u
+			return u, acc.Tray || resp.StatusCode == http.StatusUnauthorized
 		}
 	}
-	return ""
+	return "", false
+}
+
+// companion shows the tray icon for the copy started at boot and controls it through its dashboard.
+func companion(base string) {
+	post := func(path string) {
+		req, _ := http.NewRequest(http.MethodPost, base+path, strings.NewReader("{}"))
+		req.Header.Set("X-RFS", "1")
+		req.Header.Set("Content-Type", "application/json")
+		if resp, err := localClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}
+	done := make(chan struct{})
+	var once sync.Once
+	stop := func() { once.Do(func() { close(done) }) }
+	tray, err := desktop.StartTray(desktop.Callbacks{
+		Open:       func() { openBrowser(base) },
+		Connect:    func() { post("api/connect") },
+		Disconnect: func() { post("api/disconnect") },
+		Exit: func() {
+			post("api/quit") // stops the copy started at boot too (it starts again at the next boot)
+			stop()
+		},
+		State: func() desktop.MenuState {
+			resp, err := localClient.Get(base + "api/state?calls=0")
+			if err != nil {
+				return desktop.MenuState{Tooltip: "RadioFoundry Scanner: not running"}
+			}
+			defer resp.Body.Close()
+			var st app.Snapshot
+			if json.NewDecoder(resp.Body).Decode(&st) != nil {
+				return desktop.MenuState{Tooltip: "RadioFoundry Scanner (log in to the dashboard)"}
+			}
+			tip := "RadioFoundry Scanner (at boot): " + st.Link.State
+			if st.Live != nil {
+				tip = fmt.Sprintf("RadioFoundry Scanner: hearing %d -> %d", st.Live.Meta.Src, st.Live.Meta.Dst)
+			}
+			return desktop.MenuState{Tooltip: tip, Connected: st.Link.State != app.StateDisconnected}
+		},
+	})
+	if err != nil {
+		log.Printf("tray icon: %v", err)
+		return
+	}
+	defer tray.Close()
+	// stay while the copy started at boot does
+	t := time.NewTicker(10 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+			if resp, err := localClient.Get(base + "api/access"); err == nil {
+				resp.Body.Close()
+				continue
+			}
+			return
+		}
+	}
 }
 
 func openBrowser(u string) {

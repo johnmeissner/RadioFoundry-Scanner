@@ -37,9 +37,26 @@ func IsLetsEncrypt(c *x509.Certificate) bool {
 
 // usable: Let's Encrypt, valid now, for a server, and covering host when one is given.
 func usable(c *x509.Certificate, host string, now time.Time) bool {
-	if !IsLetsEncrypt(c) || now.Before(c.NotBefore) || now.After(c.NotAfter) {
-		return false
+	return IsLetsEncrypt(c) && unusableReason(c, host, now) == ""
+}
+
+// unusableReason says why a certificate can't be used ("" if it can).
+func unusableReason(c *x509.Certificate, host string, now time.Time) string {
+	switch {
+	case now.Before(c.NotBefore):
+		return "not valid yet"
+	case now.After(c.NotAfter):
+		return "expired " + c.NotAfter.Format("2006-01-02")
+	case host != "" && c.VerifyHostname(host) != nil:
+		return "not for " + host
 	}
+	if !serverAuth(c) {
+		return "not a server certificate"
+	}
+	return ""
+}
+
+func serverAuth(c *x509.Certificate) bool {
 	if len(c.ExtKeyUsage) > 0 {
 		ok := false
 		for _, u := range c.ExtKeyUsage {
@@ -47,11 +64,9 @@ func usable(c *x509.Certificate, host string, now time.Time) bool {
 				ok = true
 			}
 		}
-		if !ok {
-			return false
-		}
+		return ok
 	}
-	return host == "" || c.VerifyHostname(host) == nil
+	return true
 }
 
 // Load returns the newest usable certificate (latest NotBefore), with its chain.

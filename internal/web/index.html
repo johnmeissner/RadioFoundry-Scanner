@@ -165,8 +165,13 @@
           <select class="hs" id="hotspotColorCode"></select>
           <label class="hs">Caller names</label>
           <div class="hs"><input id="lookupNames" type="checkbox"> look up in the radio's DMR ID database</div>
-          <label class="auto">Start with Windows</label>
-          <div class="auto"><input id="autostart" type="checkbox"> start at logon with the tray icon, without opening the browser</div>
+          <label class="auto">Start at boot</label>
+          <div class="auto"><input id="bootStart" type="checkbox"> before anyone logs in (Windows asks for administrator permission once)</div>
+          <div class="help auto">Runs as SYSTEM from a scheduled task, so it can also read Let's Encrypt keys kept for the machine. At logon a tray icon joins it.</div>
+          <label class="auto">Start at logon</label>
+          <div class="auto"><input id="autostart" type="checkbox"> with the tray icon, without opening the browser</div>
+          <label class="auto">Power</label>
+          <div class="auto"><input id="keepAwake" type="checkbox"> keep this PC from sleeping while running</div>
           <label>Transmit lock</label>
           <div><input id="requireTxLock" type="checkbox"> don't run unless the radio's transmitter is locked</div>
           <label></label>
@@ -396,7 +401,7 @@ function render(s) {
 
 // settings form
 function splitListen(l) { const i = l.lastIndexOf(":"); return [l.slice(0, i), l.slice(i + 1)]; }
-const fields = ["https", "httpsCert", "httpsHost", "localNoPassword", "requireTxLock", "persistentTxInhibit", "mode", "mmdvmVia", "hotspotColorCode", "lookupNames", "radioIp", "serialPort", "audioDevice", "pollMs", "autoConnect", "uploadDmrGroup", "privateCalls",
+const fields = ["keepAwake", "https", "httpsCert", "httpsHost", "localNoPassword", "requireTxLock", "persistentTxInhibit", "mode", "mmdvmVia", "hotspotColorCode", "lookupNames", "radioIp", "serialPort", "audioDevice", "pollMs", "autoConnect", "uploadDmrGroup", "privateCalls",
   "privateTalkgroup", "skipEncrypted", "fmCalls", "fmOffset", "fmTalkgroup", "otherTalkgroup", "sourceTag", "talkgroupTag",
   "talkgroupGroup", "minDurationMs", "hangTimeMs", "preRollMs", "normalize", "maxGain", "keepLocal"];
 
@@ -584,12 +589,21 @@ async function loadAutostart() {
   try {
     const s = await api("/api/autostart");
     document.querySelectorAll(".auto").forEach(e => e.hidden = !s.supported);
-    $("autostart").checked = s.enabled;
+    $("autostart").checked = s.logon;
+    $("bootStart").checked = s.boot;
   } catch (e) {}
 }
 $("autostart").onchange = async () => {
-  try { await post("/api/autostart", { enabled: $("autostart").checked }); }
+  try { await post("/api/autostart", { logon: $("autostart").checked }); }
   catch (e) { alert(e.message); }
+  loadAutostart();
+};
+$("bootStart").onchange = async () => {
+  const on = $("bootStart").checked;
+  try {
+    await post("/api/autostart", { boot: on });
+    if (on) alert("Set up. From the next restart it starts at boot as SYSTEM; this copy keeps running until then.");
+  } catch (e) { alert(e.message); }
   loadAutostart();
 };
 loadDevices(); loadAccess(); loadAutostart(); tick();
