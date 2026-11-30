@@ -48,7 +48,11 @@ const (
 
 // RADIO operations used by this program (debuglink.md 3.8).
 const (
+	RadioOpSetting    = 24 // id u8, value u16
 	RadioOpUSBNetwork = 25 // on u8: 1 network, 0 serial
+	RadioOpTxLimit    = 35 // flags u8 (bit 0: block every transmission), n u8, hz u32 x n
+
+	SettingTxInhibit = 5 // RADIO op 24 setting: refuse every transmission (saved)
 )
 
 // Status codes in the first byte of every reply payload.

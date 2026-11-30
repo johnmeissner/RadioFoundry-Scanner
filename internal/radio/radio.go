@@ -47,6 +47,8 @@ type Status struct {
 	Last          CallInfo  `json:"last"`
 	LastMs        uint32    `json:"lastMs"` // when the radio recorded its last call (changes as each call ends)
 	Hotspot       bool      `json:"hotspot"`
+	TxLimit       string    `json:"txLimit"` // the radio's test TX limit: off, block, list
+	TxDeny        string    `json:"txDeny"`  // why the radio would refuse to transmit now (none = it wouldn't)
 }
 
 // Receiving reports the receiver is active (squelch open or a call playing).
@@ -69,6 +71,8 @@ func Poll(c *debuglink.Client) (Status, error) {
 		VFO:           core["vfo"] == "1",
 		RSSI:          atoi(core["rssi_dbm"]),
 		Hotspot:       core["hotspot"] == "1",
+		TxLimit:       core["txlim"],
+		TxDeny:        core["tx_deny"],
 	}
 	switch st.Mode {
 	case "dmr":

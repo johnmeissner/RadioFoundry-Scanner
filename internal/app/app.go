@@ -17,6 +17,7 @@ import (
 	"github.com/johnmeissner/radiofoundry-scanner/internal/radio"
 	"github.com/johnmeissner/radiofoundry-scanner/internal/recorder"
 	"github.com/johnmeissner/radiofoundry-scanner/internal/transport"
+	"github.com/johnmeissner/radiofoundry-scanner/internal/txguard"
 	"github.com/johnmeissner/radiofoundry-scanner/internal/usrp"
 )
 
@@ -41,6 +42,8 @@ type LinkInfo struct {
 	AudioAt   time.Time         `json:"audioAt"`
 	Polls     uint64            `json:"polls"`
 	PollErrs  uint64            `json:"pollErrors"`
+	TxLock    TxLock            `json:"txLock"`
+	TxRefused uint64            `json:"txRefused"` // writes the command filter refused since start
 }
 
 // LiveCall is the call being recorded now.
@@ -67,6 +70,8 @@ type App struct {
 	kick    chan struct{}
 	stopRun chan struct{}
 	client  *debuglink.Client // while connected (for one-off commands)
+	req     requester         // debug link requests on the connected port
+	guard   *txguard.Transport
 	runWG   sync.WaitGroup
 }
 
@@ -155,7 +160,7 @@ func (a *App) runner(stop chan struct{}) {
 
 // probe opens a debug link and asks VERSION.
 func probe(t debuglink.Transport) (*debuglink.Client, map[string]string, error) {
-	c := debuglink.NewClient(t)
+	c := debuglink.NewClient(txguard.Wrap(t))
 	v, err := c.Version()
 	if err != nil {
 		c.Close()
@@ -171,7 +176,7 @@ func FindNetworkRadio() (string, map[string]string, error) {
 		if err != nil {
 			continue
 		}
-		c := debuglink.NewClient(t)
+		c := debuglink.NewClient(txguard.Wrap(t))
 		c.Timeout = 400 * time.Millisecond
 		v, err := c.Version()
 		c.Close()
@@ -225,6 +230,7 @@ func (a *App) session(stop chan struct{}) error {
 		}
 		a.mu.Lock()
 		a.client = nil
+		a.req, a.guard = nil, nil
 		a.live = nil
 		a.mu.Unlock()
 	}()
@@ -280,9 +286,16 @@ func (a *App) session(stop chan struct{}) error {
 		go a.watchUSRP(rx, stop)
 	}
 
+	g := guardLog(a, client.Transport().(*txguard.Transport))
+	lock, err := engageLock(clientRequester(client), cfg, a.Log)
+	if err != nil {
+		return err
+	}
 	a.mu.Lock()
 	a.client = client
-	a.link = LinkInfo{State: StateConnected, Mode: cfg.Mode, Via: via, Version: ver, Since: time.Now(), Warning: warn}
+	a.req, a.guard = clientRequester(client), g
+	a.link = LinkInfo{State: StateConnected, Mode: cfg.Mode, Via: via, Version: ver, Since: time.Now(), Warning: warn,
+		TxLock: lock}
 	a.mu.Unlock()
 	a.Log.Infof("radio: connected via %s: %s %s", via, ver["board"], ver["release"]+" "+ver["git"])
 	if warn != "" {
@@ -307,6 +320,7 @@ func (a *App) session(stop chan struct{}) error {
 		case err := <-errC:
 			return err
 		case st := <-statusC:
+			a.keepLocked(clientRequester(client), st.TxLimit, cfg)
 			asm.Status(st)
 			a.mu.Lock()
 			a.status = st
@@ -454,6 +468,7 @@ type Snapshot struct {
 func (a *App) State(n int) Snapshot {
 	a.mu.Lock()
 	s := Snapshot{Link: a.link, Status: a.status, LevelDB: a.level}
+	s.Link.TxRefused = txguard.Refused.Load()
 	if a.live != nil {
 		l := *a.live
 		s.Live = &l

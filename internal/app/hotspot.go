@@ -14,6 +14,7 @@ import (
 	"github.com/johnmeissner/radiofoundry-scanner/internal/radio"
 	"github.com/johnmeissner/radiofoundry-scanner/internal/recorder"
 	"github.com/johnmeissner/radiofoundry-scanner/internal/transport"
+	"github.com/johnmeissner/radiofoundry-scanner/internal/txguard"
 )
 
 // sessionMMDVM runs the radio as a receive-only MMDVM hotspot: it hands up the DMR bursts it hears, and this
@@ -36,7 +37,7 @@ func (a *App) sessionMMDVM(stop chan struct{}, cfg config.Config) error {
 		if err != nil {
 			return err
 		}
-		t, via = u, "UDP "+ip
+		t, via = guardLog(a, txguard.Wrap(u)), "UDP "+ip
 	} else {
 		port := cfg.SerialPort
 		if port == "" {
@@ -49,7 +50,7 @@ func (a *App) sessionMMDVM(stop chan struct{}, cfg config.Config) error {
 		if err != nil {
 			return err
 		}
-		t, via = s, port
+		t, via = guardLog(a, txguard.Wrap(s)), port
 	}
 	defer t.Close()
 
@@ -85,6 +86,10 @@ func (a *App) sessionMMDVM(stop chan struct{}, cfg config.Config) error {
 	if rxHz == 0 {
 		return fmt.Errorf("no frequency: the radio's channel has none; set one under Settings > Connection")
 	}
+	lock, err := engageLock(clientRequester(dl), cfg, a.Log)
+	if err != nil {
+		return err
+	}
 
 	hs, err := mmdvm.Start(t, mmdvm.Config{RxHz: rxHz, ColorCode: byte(cc)})
 	if err != nil {
@@ -94,8 +99,16 @@ func (a *App) sessionMMDVM(stop chan struct{}, cfg config.Config) error {
 
 	desc := fmt.Sprintf("MMDVM hotspot on %s, %.5f MHz CC%d", via, float64(rxHz)/1e6, cc)
 	a.mu.Lock()
-	a.link = LinkInfo{State: StateConnected, Mode: cfg.Mode, Via: desc, Version: ver, Since: time.Now()}
+	a.link = LinkInfo{State: StateConnected, Mode: cfg.Mode, Via: desc, Version: ver, Since: time.Now(), TxLock: lock}
+	a.req, a.guard = hs.Request, t.(*txguard.Transport)
 	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.req, a.guard = nil, nil
+		a.mu.Unlock()
+	}()
+	lockCheck := time.NewTicker(5 * time.Second)
+	defer lockCheck.Stop()
 	a.Log.Infof("radio: %s: %s %s (%s)", desc, ver["board"], ver["release"]+" "+ver["git"], hs.Status().Version)
 
 	asm := recorder.New(recorderOptions(cfg), a.callFinished)
@@ -152,6 +165,10 @@ func (a *App) sessionMMDVM(stop chan struct{}, cfg config.Config) error {
 			return nil
 		case b := <-hs.Bursts():
 			apply(tr.Burst(b), b.At)
+		case <-lockCheck.C:
+			if core, err := viewOf(hs.Request, debuglink.SectionCore); err == nil {
+				a.keepLocked(hs.Request, core["txlim"], cfg)
+			}
 		case now := <-tick.C:
 			apply(tr.Tick(now), now)
 			asm.Tick(now)

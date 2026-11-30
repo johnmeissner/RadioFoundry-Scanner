@@ -77,6 +77,8 @@ type Session struct {
 	wg     sync.WaitGroup
 
 	wmu sync.Mutex // writes
+	dmu sync.Mutex // one debug link request at a time
+	seq byte
 
 	mu      sync.Mutex
 	status  Status
@@ -157,10 +159,22 @@ func (s *Session) Err() error {
 	return s.err
 }
 
-func (s *Session) write(b []byte) {
+func (s *Session) write(b []byte) { _ = s.writeErr(b) }
+
+func (s *Session) writeErr(b []byte) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	_, _ = s.t.Write(b)
+	_, err := s.t.Write(b)
+	return err
+}
+
+// Request is a debug link request with the session's own sequence numbers.
+func (s *Session) Request(cmd byte, payload []byte) ([]byte, error) {
+	s.dmu.Lock()
+	s.seq++
+	seq := s.seq | 0x80
+	s.dmu.Unlock()
+	return s.DebugRequest(cmd, seq, payload)
 }
 
 // command sends one and waits for its ACK or NAK.
@@ -193,11 +207,15 @@ func (s *Session) command(cmd byte, payload []byte) error {
 
 // DebugRequest sends a debug link request on the shared port and waits for its reply (payload after the status).
 func (s *Session) DebugRequest(cmd, seq byte, payload []byte) ([]byte, error) {
+	s.dmu.Lock()
+	defer s.dmu.Unlock()
 	select {
 	case <-s.dlReply:
 	default:
 	}
-	s.write(debuglink.Encode(cmd, seq, payload))
+	if err := s.writeErr(debuglink.Encode(cmd, seq, payload)); err != nil {
+		return nil, err
+	}
 	deadline := time.After(600 * time.Millisecond)
 	for {
 		select {

@@ -27,6 +27,10 @@ type Config struct {
 	HotspotColorCode int    `json:"hotspotColorCode"` // -1 = the radio's current channel
 	LookupNames      bool   `json:"lookupNames"`      // ask the radio's DMR ID database for callers' names
 
+	// Transmit lock (on every connect): the radio's test TX limit "block" (RAM), optionally its saved TX inhibit
+	RequireTxLock       bool `json:"requireTxLock"`       // don't run unless a lock is verified
+	PersistentTxInhibit bool `json:"persistentTxInhibit"` // also set the saved TX inhibit (stays after power off)
+
 	// Servers
 	Servers []thinline.Server `json:"servers"`
 
@@ -60,7 +64,7 @@ type Config struct {
 func Default() Config {
 	return Config{
 		Mode: "network", AudioDevice: -1, AutoConnect: true, PollMs: 150,
-		MMDVMVia: "serial", HotspotColorCode: -1, LookupNames: true,
+		MMDVMVia: "serial", HotspotColorCode: -1, LookupNames: true, RequireTxLock: true,
 		Servers: []thinline.Server{{Name: "ThinLine", Enabled: true, SystemID: 1,
 			SystemLabel: "RadioFoundry"}},
 		UploadDMRGroup: true, PrivateCalls: "skip", SkipEncrypted: true,

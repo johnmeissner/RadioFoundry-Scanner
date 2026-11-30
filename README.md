@@ -57,6 +57,31 @@ descriptor. The program finds the radio from the adapter's address (the PC gets 
 The program only listens. The one thing it sends on the audio port is a periodic keyup-0 "ping" so the
 radio sends its audio to this PC; it never sends keyup 1, so it can't key the transmitter.
 
+## Making transmission impossible
+
+Three independent layers, each enough on its own in normal use:
+
+1. **The program never asks to transmit.** It sends no DMR data, CW ID, PTT, key presses or USRP keyup 1.
+2. **A command filter** (`internal/txguard`) sits on the radio port and refuses, before the wire, every
+   command not on a short allowlist: MMDVM GET_VERSION, GET_STATUS, SET_CONFIG, SET_MODE (idle / DMR), SET_FREQ;
+   debug link PING, VERSION, GET_VIEW, IDDB and three RADIO operations (TX limit "block", TX inhibit on, USB
+   mode switch). A bug elsewhere in the program can't get a transmit command through; refusals are logged and
+   counted on the dashboard.
+3. **The radio's own lock**, set on every connect and read back before anything else runs:
+   - the **test TX limit "block"** (debug link RADIO op 35). RadioFoundry checks it wherever it keys the
+     transmitter: PTT, DMR replies, roaming probes, APRS, the hotspot, CW ID. It lives in RAM, so a power cycle
+     clears it; the program checks it while connected and puts it back if the radio restarted.
+   - optionally the **saved TX inhibit** (RADIO op 24, setting 5): the same hold, kept after power off, so the
+     radio stays receive-only even away from the PC, side key included. RadioFoundry's menus have no switch for
+     it; **Release saved TX inhibit** on the dashboard clears it.
+
+   If neither can be verified the program refuses to connect (Settings > Connection can allow it).
+
+Beyond software: firmware locks can't cover a radio running other firmware. For a radio that must never
+transmit, keep it on RadioFoundry with the saved TX inhibit on and receive-only channels in the codeplug. Don't
+pull the antenna as a safeguard: if a radio does key up without an antenna, its power amplifier can be damaged; a
+dummy load is the safe way to bench-test.
+
 ## Setup
 
 1. Download `rfscanner.exe` from the [releases](../../releases) (or build it, below) and run it. Windows
@@ -145,6 +170,7 @@ go run ./cmd/rfscanner      # radio IP 127.0.0.2, server http://127.0.0.1:3000, 
 | `internal/ambe` | AMBE+2 voice decoder (port of mbelib) |
 | `internal/recorder` | cutting audio into calls and attaching metadata |
 | `internal/thinline` | ThinLine `/api/call-upload` client |
+| `internal/txguard` | the command allowlist on the radio port |
 | `internal/app` | the connection, talkgroup mapping, the upload spool |
 | `internal/web` | the dashboard |
 

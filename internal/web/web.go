@@ -77,6 +77,7 @@ func Handler(a *app.App) http.Handler {
 	post("/api/connect", func(r *http.Request) (any, error) { go a.Connect(); return ok(), nil })
 	post("/api/disconnect", func(r *http.Request) (any, error) { go a.Disconnect(); return ok(), nil })
 	post("/api/network-mode", func(r *http.Request) (any, error) { return ok(), a.SwitchToNetwork() })
+	post("/api/release-tx-inhibit", func(r *http.Request) (any, error) { return ok(), a.ReleaseInhibit() })
 	post("/api/retry-failed", func(r *http.Request) (any, error) {
 		return map[string]int{"requeued": a.Up.RetryFailed()}, nil
 	})

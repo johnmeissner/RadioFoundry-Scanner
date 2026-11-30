@@ -77,6 +77,8 @@
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .muted { color: var(--dim); }
   .saved { color: var(--ok); font-size: 12px; margin-left: 8px; }
+  .kv div.lockok { color: var(--ok); }
+  .kv div.lockbad { color: var(--err); font-weight: 700; }
 </style>
 </head>
 <body>
@@ -161,6 +163,11 @@
           <select class="hs" id="hotspotColorCode"></select>
           <label class="hs">Caller names</label>
           <div class="hs"><input id="lookupNames" type="checkbox"> look up in the radio's DMR ID database</div>
+          <label>Transmit lock</label>
+          <div><input id="requireTxLock" type="checkbox"> don't run unless the radio's transmitter is locked</div>
+          <label></label>
+          <div><input id="persistentTxInhibit" type="checkbox"> also save TX inhibit in the radio (stays locked after power off)</div>
+          <div class="help">Every connect sets the radio's TX limit to "block" (cleared when the radio is switched off) and reads it back. The saved TX inhibit has no switch in the radio's menus: clear it here.</div>
           <label class="poll">Poll every</label>
           <input class="poll" id="pollMs" type="number" min="50" step="10" placeholder="ms">
           <label>Connect at start</label>
@@ -168,6 +175,7 @@
           <div class="full row">
             <button id="btnSave">Save</button>
             <button id="btnRefresh">Rescan devices</button>
+            <button id="btnRelease" title="Clear the radio's saved TX inhibit">Release saved TX inhibit</button>
             <button id="btnNet" class="ser" title="Over the serial link: tell the radio to become a USB network adapter">Switch radio to USB network</button>
           </div>
         </div>
@@ -314,7 +322,12 @@ function render(s) {
 
   // radio
   const st = s.status, v = L.version || {};
+  const tl = L.txLock || {};
+  const lockText = L.state !== "connected" ? "—" :
+    (tl.limit || tl.inhibit) ? "locked: " + [tl.limit ? "TX limit (until power off)" : "", tl.inhibit ? "TX inhibit (saved)" : ""].filter(Boolean).join(" + ")
+    : "NOT LOCKED";
   const rows = [
+    ["Transmit", lockText + (tl.relocks ? ` · re-locked ${tl.relocks}×` : "") + (L.txRefused ? ` · ${L.txRefused} command(s) blocked` : "")],
     ["Radio", v.board ? `${v.board} ${v.release || ""} ${v.git ? "(" + v.git + ")" : ""}` : "—"],
     ["State", st.state || "—"],
     ["Mode", (st.mode || "—").toUpperCase()],
@@ -326,7 +339,7 @@ function render(s) {
   if (L.mode === "mmdvm") rows.push(["Bursts", `${L.polls}` + (L.audioLost ? ` (${L.audioLost} damaged voice frames)` : "")]);
   else rows.push(["Polls", `${L.polls}` + (L.pollErrors ? ` (${L.pollErrors} errors)` : "")]);
   if (st.last && st.last.src) rows.push(["Last heard", `${st.last.src} → ${st.last.group ? "TG " : ""}${st.last.dst}`]);
-  $("radio").innerHTML = rows.map(([k, v]) => `<div>${esc(k)}</div><div>${esc(v)}</div>`).join("");
+  $("radio").innerHTML = rows.map(([k, v]) => `<div>${esc(k)}</div><div${k === "Transmit" ? ` class="${v.startsWith("locked") ? "lockok" : v === "—" ? "" : "lockbad"}"` : ""}>${esc(v)}</div>`).join("");
 
   // calls
   if (s.calls && s.calls.length) {
@@ -346,7 +359,7 @@ function render(s) {
 }
 
 // settings form
-const fields = ["mode", "mmdvmVia", "hotspotColorCode", "lookupNames", "radioIp", "serialPort", "audioDevice", "pollMs", "autoConnect", "uploadDmrGroup", "privateCalls",
+const fields = ["requireTxLock", "persistentTxInhibit", "mode", "mmdvmVia", "hotspotColorCode", "lookupNames", "radioIp", "serialPort", "audioDevice", "pollMs", "autoConnect", "uploadDmrGroup", "privateCalls",
   "privateTalkgroup", "skipEncrypted", "fmCalls", "fmOffset", "fmTalkgroup", "otherTalkgroup", "sourceTag", "talkgroupTag",
   "talkgroupGroup", "minDurationMs", "hangTimeMs", "preRollMs", "normalize", "maxGain", "keepLocal"];
 
@@ -456,6 +469,10 @@ $("btnRefresh").onclick = loadDevices;
 $("btnNet").onclick = async () => {
   if (!confirm("Tell the radio (connected over serial) to switch to USB network mode now?")) return;
   try { await post("/api/network-mode"); cfg = null; } catch (e) { alert(e.message); }
+};
+$("btnRelease").onclick = async () => {
+  if (!confirm("Clear the saved TX inhibit in the radio? The TX limit stays until you switch the radio off and on.")) return;
+  try { await post("/api/release-tx-inhibit"); cfg = null; alert("Saved TX inhibit cleared."); } catch (e) { alert(e.message); }
 };
 $("btnRetry").onclick = async () => { const r = await post("/api/retry-failed"); alert(`${r.requeued} upload(s) queued again.`); };
 $("btnAddServer").onclick = () => {

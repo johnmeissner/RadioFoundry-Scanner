@@ -54,13 +54,15 @@ var script = []call{
 }
 
 type radio struct {
-	mu     sync.Mutex
-	cur    *call
-	last   *call
-	lastMs uint32
-	boot   time.Time
-	peer   *net.UDPAddr
-	sent   uint64
+	txlim   string
+	inhibit bool
+	mu      sync.Mutex
+	cur     *call
+	last    *call
+	lastMs  uint32
+	boot    time.Time
+	peer    *net.UDPAddr
+	sent    uint64
 }
 
 func (r *radio) ms() uint32 { return uint32(time.Since(r.boot).Milliseconds()) }
@@ -89,6 +91,12 @@ func (r *radio) view(section byte) string {
 		kv("channel_name", name)
 		kv("rx_hz", hz)
 		kv("rssi_dbm", -87)
+		kv("txlim", orDefault(r.txlim, "off"))
+		deny := "none"
+		if r.inhibit {
+			deny = "inhibit"
+		}
+		kv("tx_deny", deny)
 		kv("hotspot", 0)
 	case 2:
 		kv("section", "dmr")
@@ -122,6 +130,9 @@ func (r *radio) view(section byte) string {
 		}
 		info("last", r.last)
 		kv("last.ms", r.lastMs)
+	case 7:
+		kv("section", "features")
+		kv("set.tx_inhibit", b2i(r.inhibit))
 	case 18:
 		kv("section", "usrp")
 		kv("usrp.built", 1)
@@ -130,6 +141,13 @@ func (r *radio) view(section byte) string {
 		kv("section", "other")
 	}
 	return b.String()
+}
+
+func orDefault(s, d string) string {
+	if s == "" {
+		return d
+	}
+	return s
 }
 
 func b2i(v bool) int {
@@ -160,6 +178,18 @@ func (r *radio) answer(f debuglink.Frame) []byte {
 		return reply(hdr, []byte(r.view(f.Payload[0])))
 	case debuglink.CmdRadio:
 		log.Printf("RADIO op %v", f.Payload)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		p := f.Payload
+		switch {
+		case len(p) == 3 && p[0] == 35:
+			r.txlim = map[bool]string{true: "block", false: "off"}[p[1]&1 == 1]
+		case len(p) == 4 && p[0] == 24 && p[1] == 5:
+			r.inhibit = p[2] == 1
+		case len(p) >= 1 && p[0] == 25:
+		default:
+			return debuglink.Encode(f.Cmd|0x80, f.Seq, []byte{2})
+		}
 		return reply()
 	}
 	return debuglink.Encode(f.Cmd|0x80, f.Seq, []byte{1})
@@ -207,9 +237,19 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1", "address to answer on (network mode)")
 	usePty := flag.Bool("pty", false, "serial mode: serve the debug link on a pseudo-terminal (Linux)")
 	once := flag.Bool("once", false, "play the script once, then exit")
+	forget := flag.Duration("forget-lock", 0, "clear the TX limit after this long, as a restart would")
 	hot := flag.Bool("mmdvm", false, "be an MMDVM hotspot modem (with -pty: a DM-32UV on its programming cable)")
 	flag.Parse()
 	r := &radio{boot: time.Now()}
+	if *forget > 0 {
+		go func() {
+			time.Sleep(*forget)
+			r.mu.Lock()
+			r.txlim = "off"
+			r.mu.Unlock()
+			log.Printf("TX limit cleared (simulated restart)")
+		}()
+	}
 
 	if *hot {
 		if *usePty {
