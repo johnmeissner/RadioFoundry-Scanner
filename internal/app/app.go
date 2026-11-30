@@ -354,6 +354,14 @@ func recorderOptions(cfg config.Config) recorder.Options {
 	opt.SampleRate = usrp.SampleRate
 	opt.MinDuration = time.Duration(cfg.MinDurationMs) * time.Millisecond
 	opt.HangTime = time.Duration(cfg.HangTimeMs) * time.Millisecond
+	opt.FadeTolerance = time.Duration(cfg.FadeToleranceMs) * time.Millisecond
+	if cfg.Mode == "mmdvm" {
+		opt.NoGapFill = true // the call tracker puts the silence for lost bursts in itself
+		// the call tracker decides when a hotspot call ends (terminator, or the fade tolerance): the recorder waits
+		if h := opt.FadeTolerance + 500*time.Millisecond; h > opt.HangTime {
+			opt.HangTime = h
+		}
+	}
 	if cfg.Mode == "serial" {
 		opt.PreRoll = time.Duration(cfg.PreRollMs) * time.Millisecond
 	} else {

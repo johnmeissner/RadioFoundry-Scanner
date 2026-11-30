@@ -114,6 +114,8 @@ func (a *App) sessionMMDVM(stop chan struct{}, cfg config.Config) error {
 	asm := recorder.New(recorderOptions(cfg), a.callFinished)
 	defer asm.Flush()
 	tr := mmdvm.NewTracker()
+	tr.FadeTolerance = time.Duration(cfg.FadeToleranceMs) * time.Millisecond
+	seen := map[string]time.Time{} // the same notice within 10 s is logged once (senders repeat alerts and checks)
 	names := newNameCache(hs, cfg.LookupNames)
 
 	base := radio.Status{Mode: "dmr", RxHz: uint64(rxHz), ChannelName: chName, ZoneName: "Hotspot",
@@ -134,6 +136,18 @@ func (a *App) sessionMMDVM(stop chan struct{}, cfg config.Config) error {
 	}
 	apply := func(evs []mmdvm.Event, now time.Time) {
 		for _, ev := range evs {
+			if ev.Notice != "" {
+				if cfg.DMRLog == "all" || (cfg.DMRLog == "messages" && ev.Important) {
+					if t, ok := seen[ev.Notice]; !ok || now.Sub(t) > 10*time.Second {
+						a.Log.Infof("DMR: %s", ev.Notice)
+					}
+					seen[ev.Notice] = now
+					if len(seen) > 200 {
+						seen = map[string]time.Time{}
+					}
+				}
+				continue
+			}
 			if ev.Ended {
 				last = ev.Info
 				last.SrcName = names.get(ev.Info.Src)

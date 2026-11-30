@@ -42,6 +42,18 @@ data, CW ID or anything else the radio would transmit.
   (`THIRD_PARTY.md`).
 - DM-32UV: connect the programming cable, pick its COM port. The radio's screen shows hotspot mode while the
   program is connected and returns to normal about 20 s after it disconnects.
+- **DMR data in the log** (Settings > Connection > DMR data log): text messages (ETSI short data, UDT, ETSI IP
+  text on UDP 5016, Motorola TMS on UDP 4007; rate 1/2, 3/4 and 1 blocks, confirmed or not), call alerts, radio
+  checks, emergency alarms, private call requests, GPS positions sent during voice calls, NMEA and LRRP location
+  reports, ARS registrations. "Messages" logs what people send; "Everything" adds preambles, ACKs, registrations
+  and other signaling. A packet whose blocks arrived damaged is logged as damaged.
+  Example: `DMR: text message 3123456 -> 3987654: "Net tonight at 8 on TG 3100"`.
+- **Broken transmissions**: a call stays one call through a fade of up to 2 s (Settings > Recording > DMR fades):
+  the bursts lost in it become silence of the same length, so the recording keeps real time; voice frames too
+  damaged to correct are concealed by the decoder (it repeats the last good sound briefly, then mutes). The call
+  line in the log says how much was bridged, e.g. `[1 fade(s) bridged, 1.0s, 3 damaged voice frames concealed]`.
+  If the voice that comes back is from someone else, it's a new call. In USB network and serial modes the same
+  setting joins a DMR call that drops and resumes with the same caller and target.
 - Limits: DMR only (no FM in this mode). A simplex hotspot hears both timeslots of a repeater output on one
   stream, so overlapping calls on the two slots would interfere; it suits a simplex frequency or one busy slot.
   Talkgroup names from the codeplug aren't available in this mode (ThinLine labels new talkgroups "TG n").

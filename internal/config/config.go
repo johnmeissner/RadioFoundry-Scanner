@@ -48,13 +48,15 @@ type Config struct {
 	SourceTag        string `json:"sourceTag"` // "alias" (talker alias, then name), "name", "none"
 
 	// Calls
-	MinDurationMs int     `json:"minDurationMs"`
-	HangTimeMs    int     `json:"hangTimeMs"`
-	PreRollMs     int     `json:"preRollMs"`
-	Normalize     bool    `json:"normalize"`
-	MaxGain       float64 `json:"maxGain"`
-	KeepLocal     bool    `json:"keepLocal"` // keep a WAV + JSON of every call in the recordings folder
-	DataDir       string  `json:"dataDir"`
+	FadeToleranceMs int     `json:"fadeToleranceMs"` // DMR: keep a call through a fade this long (0 = end at the first loss)
+	DMRLog          string  `json:"dmrLog"`          // hotspot mode: log DMR data and signaling: "off", "messages", "all"
+	MinDurationMs   int     `json:"minDurationMs"`
+	HangTimeMs      int     `json:"hangTimeMs"`
+	PreRollMs       int     `json:"preRollMs"`
+	Normalize       bool    `json:"normalize"`
+	MaxGain         float64 `json:"maxGain"`
+	KeepLocal       bool    `json:"keepLocal"` // keep a WAV + JSON of every call in the recordings folder
+	DataDir         string  `json:"dataDir"`
 
 	// Web dashboard
 	Listen          string `json:"listen"`          // 0.0.0.0:8095 = every interface; 127.0.0.1:8095 = this PC only
@@ -76,7 +78,7 @@ func Default() Config {
 			SystemLabel: "RadioFoundry"}},
 		UploadDMRGroup: true, PrivateCalls: "skip", SkipEncrypted: true,
 		FMCalls: "channel", FMOffset: 90000, SourceTag: "alias",
-		MinDurationMs: 500, HangTimeMs: 700, PreRollMs: 400, Normalize: true, MaxGain: 8,
+		FadeToleranceMs: 2000, DMRLog: "messages", MinDurationMs: 500, HangTimeMs: 700, PreRollMs: 400, Normalize: true, MaxGain: 8,
 		KeepLocal: true, Listen: "0.0.0.0:8095", LocalNoPassword: true, HTTPSCert: "letsencrypt", KeepAwake: true,
 	}
 }
@@ -139,6 +141,12 @@ func (s *Store) fix() {
 	}
 	if c.Listen == "" || c.Listen == "127.0.0.1:8095" { // the old default: now every interface, behind the password
 		c.Listen = d.Listen
+	}
+	if c.DMRLog != "off" && c.DMRLog != "all" {
+		c.DMRLog = "messages"
+	}
+	if c.FadeToleranceMs < 0 || c.FadeToleranceMs > 10000 {
+		c.FadeToleranceMs = d.FadeToleranceMs
 	}
 	if c.HTTPSCert != "self-signed" {
 		c.HTTPSCert = "letsencrypt"

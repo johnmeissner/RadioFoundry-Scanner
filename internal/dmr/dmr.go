@@ -391,3 +391,51 @@ func EncodeAlias7(text string) [][9]byte {
 	}
 	return out
 }
+
+// GPSInfo reads a GPS Info embedded LC (FLCO 8, ETSI TS 102 361-2 7.2.16): after the FLCO and FID octets, 4 reserved
+// bits, a 3-bit position error, then longitude (25 bits) and latitude (24 bits), both two's complement. ok is false
+// when the radio says its position isn't known (position error 7).
+func GPSInfo(lc LC) (lat, lon float64, ok bool) {
+	if lc.FLCO != 8 {
+		return 0, 0, false
+	}
+	b := Bits(lc.Raw[2:9]) // 56 bits
+	val := func(from, n int) int64 {
+		var v int64
+		for i := 0; i < n; i++ {
+			v = v<<1 | int64(b[from+i])
+		}
+		if b[from] == 1 {
+			v -= 1 << n
+		}
+		return v
+	}
+	posErr := int(b[4])<<2 | int(b[5])<<1 | int(b[6])
+	if posErr == 7 {
+		return 0, 0, false
+	}
+	lon = float64(val(7, 25)) * 360 / float64(int64(1)<<25)
+	lat = float64(val(32, 24)) * 180 / float64(int64(1)<<24)
+	return lat, lon, true
+}
+
+// EncodeGPSInfo makes a GPS Info LC (for tests and the simulator).
+func EncodeGPSInfo(lat, lon float64) [9]byte {
+	var b [56]byte
+	put := func(from, n int, v int64) {
+		if v < 0 {
+			v += 1 << n
+		}
+		for i := n - 1; i >= 0; i-- {
+			b[from+i] = byte(v & 1)
+			v >>= 1
+		}
+	}
+	put(4, 3, 2) // position error: < 20 m
+	put(7, 25, int64(lon*float64(int64(1)<<25)/360))
+	put(32, 24, int64(lat*float64(int64(1)<<24)/180))
+	var lc [9]byte
+	lc[0] = 8
+	copy(lc[2:], Pack(b[:]))
+	return lc
+}

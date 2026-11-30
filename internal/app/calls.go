@@ -273,6 +273,16 @@ func describe(m recorder.Meta) string {
 		if m.Encrypted {
 			s += " [encrypted]"
 		}
+		if m.Fades > 0 || m.BadFrames > 0 {
+			var q []string
+			if m.Fades > 0 {
+				q = append(q, fmt.Sprintf("%d fade(s) bridged, %.1fs", m.Fades, float64(m.LostBursts)*0.06))
+			}
+			if m.BadFrames > 0 {
+				q = append(q, fmt.Sprintf("%d damaged voice frames concealed", m.BadFrames))
+			}
+			s += " [" + strings.Join(q, ", ") + "]"
+		}
 		return s
 	case "fm":
 		return fmt.Sprintf("FM %s %.4f MHz", m.ChannelName, float64(m.RxHz)/1e6)

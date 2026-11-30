@@ -152,7 +152,10 @@ func TestTrackerEncryptedAndTimeout(t *testing.T) {
 			}
 		}
 	}
-	evs := f.tr.Tick(f.now.Add(time.Second)) // bursts stopped: no terminator
+	if evs := f.tr.Tick(f.now.Add(time.Second)); len(evs) != 0 { // within the fade tolerance: still open
+		t.Fatalf("ended during a fade: %+v", evs)
+	}
+	evs := f.tr.Tick(f.now.Add(3 * time.Second)) // bursts stopped: no terminator
 	if len(evs) != 1 || !evs[0].Ended || !evs[0].Info.Encrypted {
 		t.Fatalf("%+v", evs)
 	}
@@ -183,5 +186,64 @@ func TestParseSplitsStreams(t *testing.T) {
 	}
 	if b := <-s.bursts; !b.Lost {
 		t.Fatalf("lost %+v", b)
+	}
+}
+
+func TestFadeBridged(t *testing.T) {
+	f := &feeder{tr: NewTracker(), now: time.Unix(1e9, 0)}
+	l := lc(3123456, 3100, true)
+	f.header(l)
+	f.superframes(2, [][9]byte{l})
+	// the signal drops: the radio reports DMR_LOST, then voice comes back 1.2 s after the last burst
+	f.now = f.now.Add(500 * time.Millisecond)
+	f.evs = append(f.evs, f.tr.Burst(Burst{Lost: true, At: f.now})...)
+	f.now = f.now.Add(640 * time.Millisecond)
+	f.superframes(2, [][9]byte{l})
+	f.term(l)
+	starts, ends, audio, last := f.summary()
+	if starts != 1 || ends != 1 {
+		t.Fatalf("starts %d ends %d: the fade split the call", starts, ends)
+	}
+	if last.Info.Fades != 1 || last.Info.LostBursts < 18 || last.Info.LostBursts > 20 {
+		t.Fatalf("fades %d lost %d", last.Info.Fades, last.Info.LostBursts)
+	}
+	// 24 voice bursts plus the bridged gap, so the recording keeps real time
+	if want := (24 + last.Info.LostBursts) * 480; audio != want {
+		t.Fatalf("audio %d samples, want %d", audio, want)
+	}
+}
+
+func TestNoToleranceEndsAtLoss(t *testing.T) {
+	f := &feeder{tr: NewTracker(), now: time.Unix(1e9, 0)}
+	f.tr.FadeTolerance = 0
+	l := lc(1, 2, true)
+	f.header(l)
+	f.superframes(1, nil)
+	f.evs = append(f.evs, f.tr.Burst(Burst{Lost: true, At: f.now})...)
+	if _, ends, _, _ := f.summary(); ends != 1 {
+		t.Fatalf("ends %d", ends)
+	}
+}
+
+func TestDataNotices(t *testing.T) {
+	tr := NewTracker()
+	now := time.Unix(1e9, 0)
+	var notes []string
+	feed := func(frames []dmr.Frame) {
+		for _, fr := range frames {
+			now = now.Add(60 * time.Millisecond)
+			for _, e := range tr.Burst(Burst{Slot: 2, Control: 0x40 | fr.Type, Data: fr.Burst, At: now}) {
+				if e.Notice != "" && e.Important {
+					notes = append(notes, e.Notice)
+				}
+			}
+		}
+	}
+	feed([]dmr.Frame{dmr.BuildCSBK(dmr.CSBKOPreamble, 0, 0, 3, 3987654, 3123456)})
+	feed(dmr.BuildPacket(dmr.DPFUnconfirmed, dmr.SAPIP, false, 3987654, 3123456, dmr.IPText(3987654, 3123456, "hi Joe"), dmr.TypeRate12))
+	feed([]dmr.Frame{dmr.BuildCSBK(dmr.CSBKOCallAlert, dmr.FIDMotorola, 0, 0, 3987654, 3123456)})
+	want := []string{`text message 3123456 -> 3987654: "hi Joe"`, "call alert: 3123456 calls 3987654"}
+	if len(notes) != 2 || notes[0] != want[0] || notes[1] != want[1] {
+		t.Fatalf("notices %q", notes)
 	}
 }

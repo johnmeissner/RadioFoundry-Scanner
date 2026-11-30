@@ -95,3 +95,15 @@ func TestVoiceFrames(t *testing.T) {
 		t.Fatal("frame 2/3 positions")
 	}
 }
+
+func TestGPSInfo(t *testing.T) {
+	raw := EncodeGPSInfo(41.87811, -87.62980)
+	got, ok := EmbeddedLC(EncodeEmbeddedLC(raw))
+	if !ok {
+		t.Fatal("GPS LC failed its checksum")
+	}
+	lat, lon, ok := GPSInfo(got)
+	if !ok || lat < 41.8780 || lat > 41.8782 || lon < -87.6299 || lon > -87.6297 {
+		t.Fatalf("%v %v %v", lat, lon, ok)
+	}
+}

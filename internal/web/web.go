@@ -191,7 +191,9 @@ func Handler(a *app.App, s *Server) http.Handler {
 		}
 		if c.Mode != old.Mode || c.RadioIP != old.RadioIP || c.SerialPort != old.SerialPort ||
 			c.AudioDevice != old.AudioDevice || c.PollMs != old.PollMs || c.HangTimeMs != old.HangTimeMs ||
-			c.MinDurationMs != old.MinDurationMs || c.PreRollMs != old.PreRollMs {
+			c.MinDurationMs != old.MinDurationMs || c.PreRollMs != old.PreRollMs ||
+			c.FadeToleranceMs != old.FadeToleranceMs || c.DMRLog != old.DMRLog || c.MMDVMVia != old.MMDVMVia ||
+			c.HotspotFreqHz != old.HotspotFreqHz || c.HotspotColorCode != old.HotspotColorCode {
 			if a.State(0).Link.State != app.StateDisconnected {
 				go a.Connect()
 			}

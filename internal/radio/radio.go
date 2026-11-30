@@ -25,6 +25,12 @@ type CallInfo struct {
 	RSSI      int    `json:"rssi"`
 	GPSLat    string `json:"gpsLat,omitempty"`
 	GPSLon    string `json:"gpsLon,omitempty"`
+
+	// Reception quality (MMDVM hotspot mode): fades bridged, bursts missing in them, voice frames too damaged to
+	// correct (concealed).
+	Fades      int `json:"fades,omitempty"`
+	LostBursts int `json:"lostBursts,omitempty"`
+	BadFrames  int `json:"badFrames,omitempty"`
 }
 
 // Valid reports whether there's a call at all.

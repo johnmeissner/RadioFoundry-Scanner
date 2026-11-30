@@ -195,3 +195,29 @@ func TestStaleSnapshotAtStartReplaced(t *testing.T) {
 		t.Fatalf("meta = %+v", m)
 	}
 }
+
+func TestDMRFadeBridgedWithSilence(t *testing.T) {
+	opt := DefaultOptions()
+	opt.FadeTolerance = 2 * time.Second
+	r := newRig(opt)
+	st := dmr(1, 9, true)
+	r.run(50, true, st)               // 1 s
+	r.idle(1200*time.Millisecond, st) // no audio at all for 1.2 s (the radio's fade)
+	r.run(50, true, st)               // 1 s
+	r.idle(3*time.Second, radio.Status{State: "idle", Mode: "dmr"})
+	if len(r.calls) != 1 {
+		t.Fatalf("calls = %d, want 1 (the fade is shorter than the tolerance)", len(r.calls))
+	}
+	if d := r.calls[0].Dur; d < 3100*time.Millisecond || d > 3300*time.Millisecond {
+		t.Fatalf("duration %v, want ~3.2 s (the gap kept as silence)", d)
+	}
+	opt.NoGapFill = true
+	r = newRig(opt)
+	r.run(50, true, st)
+	r.idle(1200*time.Millisecond, st)
+	r.run(50, true, st)
+	r.idle(3*time.Second, radio.Status{State: "idle", Mode: "dmr"})
+	if d := r.calls[0].Dur; d > 2100*time.Millisecond {
+		t.Fatalf("with NoGapFill the recorder added silence: %v", d)
+	}
+}

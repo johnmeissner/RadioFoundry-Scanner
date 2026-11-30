@@ -51,6 +51,17 @@ OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
+## RadioFoundry
+
+The DMR data handling in `internal/dmr/data.go` and `build.go` follows RadioFoundry's `core/hotspot/dmrDataFrame.c`
+(the rate 3/4 trellis tables and Viterbi decoder, rate 1 layout) and `core/dmr/dmrData.c` (CRCs, packet headers,
+UDP header compression ports, ETSI / UDT / IP / TMS text formats), ported to Go.
+
+```
+SPDX-License-Identifier: MIT
+Copyright (c) 2026 The RadioFoundry Authors
+```
+
 ## Specifications
 
 The DMR link control, BPTC(196,96), RS(12,9), embedded LC and talker alias code in `internal/dmr` is written from

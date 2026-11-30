@@ -20,6 +20,9 @@ type hotspotCall struct {
 	pitch     int // AMBE b0
 	superfr   int
 	lateEntry bool
+	fadeAfter int              // superframe after which the signal fades for about a second (0: none)
+	gps       bool             // send a GPS Info embedded LC
+	data      func(h *hotspot) // instead of voice: data or signaling
 }
 
 var hotspotScript = []hotspotCall{
@@ -28,6 +31,28 @@ var hotspotScript = []hotspotCall{
 	{src: 3123456, dst: 3987654, group: false, pitch: 45, superfr: 3},
 	{src: 3111111, dst: 9, group: true, enc: true, pitch: 20, superfr: 3},
 	{src: 3333333, dst: 3100, group: true, pitch: 80, superfr: 4, lateEntry: true},
+	{src: 3123456, dst: 3100, group: true, alias: "N0CALL Joe", pitch: 30, superfr: 6, fadeAfter: 2, gps: true},
+	{data: func(h *hotspot) {
+		h.sendData(dmr.BuildCSBK(dmr.CSBKOPreamble, 0, 0, 2, 3987654, 3123456))
+		h.sendData(dmr.BuildPacket(dmr.DPFUnconfirmed, dmr.SAPIP, false, 3987654, 3123456,
+			dmr.IPText(3987654, 3123456, "Net tonight at 8 on TG 3100"), dmr.TypeRate12)...)
+	}},
+	{data: func(h *hotspot) {
+		h.sendData(dmr.BuildPacket(dmr.DPFConfirmed, dmr.SAPIP, false, 3123456, 3222222,
+			dmr.TMSText(3123456, 3222222, "Copy, see you there"), dmr.TypeRate34)...)
+	}},
+	{data: func(h *hotspot) {
+		h.sendData(dmr.BuildCSBK(dmr.CSBKOCallAlert, dmr.FIDMotorola, 0, 0, 3987654, 3123456))
+		h.sendData(dmr.BuildCSBK(dmr.CSBKOEmergency, dmr.FIDETSI, 0, 0, 3100, 3111111))
+	}},
+}
+
+// sendData sends data bursts, one every 60 ms.
+func (h *hotspot) sendData(fs ...dmr.Frame) {
+	for _, f := range fs {
+		time.Sleep(60 * time.Millisecond)
+		h.burst(0x40|f.Type, f.Burst)
+	}
 }
 
 var hotspotNames = map[uint32]string{3123456: "Joe Smith", 3222222: "Ann Jones"}
@@ -185,7 +210,12 @@ func lcBytes(c hotspotCall) [9]byte {
 }
 
 func (h *hotspot) playCall(c hotspotCall) {
-	log.Printf("hotspot call: %d -> %d alias %q pitch %.0f Hz", c.src, c.dst, c.alias, ambe.PitchHz(c.pitch))
+	if c.data != nil {
+		log.Printf("hotspot data")
+		c.data(h)
+		return
+	}
+	log.Printf("hotspot call: %d -> %d alias %q pitch %.0f Hz fade %v", c.src, c.dst, c.alias, ambe.PitchHz(c.pitch), c.fadeAfter > 0)
 	lc := lcBytes(c)
 	t := time.NewTicker(60 * time.Millisecond)
 	defer t.Stop()
@@ -206,8 +236,17 @@ func (h *hotspot) playCall(c hotspotCall) {
 	if c.alias != "" {
 		embs = append(embs, dmr.EncodeAlias7(c.alias)...)
 	}
+	if c.gps {
+		embs = append(embs, dmr.EncodeGPSInfo(41.87811, -87.62980))
+	}
 	voice := ambe.EncodeDMR(ambe.Params([9]int{c.pitch, 0, 18, 100, 40, 10, 5, 5, 3}))
 	for sf := 0; sf < c.superfr; sf++ {
+		if c.fadeAfter > 0 && sf == c.fadeAfter {
+			// the signal drops: nothing for 500 ms, the radio reports DMR_LOST, more silence, then voice again
+			time.Sleep(500 * time.Millisecond)
+			h.send(mm(0x1B))
+			time.Sleep(600 * time.Millisecond)
+		}
 		emb := dmr.EncodeEmbeddedLC(embs[sf%len(embs)])
 		for pos := 0; pos < 6; pos++ {
 			<-t.C

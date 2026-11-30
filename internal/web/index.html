@@ -163,6 +163,12 @@
           <input class="hs" id="hotspotMhz" placeholder="MHz, blank = the radio's current channel">
           <label class="hs">Color code</label>
           <select class="hs" id="hotspotColorCode"></select>
+          <label class="hs">DMR data log</label>
+          <select class="hs" id="dmrLog">
+            <option value="messages">Messages: texts, alerts, radio checks, emergencies, locations</option>
+            <option value="all">Everything: also preambles, ACKs, registrations, other signaling</option>
+            <option value="off">Off</option>
+          </select>
           <label class="hs">Caller names</label>
           <div class="hs"><input id="lookupNames" type="checkbox"> look up in the radio's DMR ID database</div>
           <label class="auto">Start at boot</label>
@@ -278,6 +284,9 @@
           <label>Hang time</label>
           <input id="hangTimeMs" type="number" min="100" step="100" placeholder="ms">
           <div class="help">A gap shorter than this, from the same caller to the same target, stays one call.</div>
+          <label>DMR fades</label>
+          <input id="fadeToleranceMs" type="number" min="0" max="10000" step="100" placeholder="ms">
+          <div class="help">Broken DMR transmissions: a call stays together through a fade this long (lost bursts filled with silence, damaged voice frames concealed). 0 ends a call at the first loss.</div>
           <label>Pre-roll</label>
           <input id="preRollMs" type="number" min="0" step="100" placeholder="ms">
           <div class="help">Serial mode: audio kept from just before the radio reported the call.</div>
@@ -401,7 +410,7 @@ function render(s) {
 
 // settings form
 function splitListen(l) { const i = l.lastIndexOf(":"); return [l.slice(0, i), l.slice(i + 1)]; }
-const fields = ["keepAwake", "https", "httpsCert", "httpsHost", "localNoPassword", "requireTxLock", "persistentTxInhibit", "mode", "mmdvmVia", "hotspotColorCode", "lookupNames", "radioIp", "serialPort", "audioDevice", "pollMs", "autoConnect", "uploadDmrGroup", "privateCalls",
+const fields = ["dmrLog", "fadeToleranceMs", "keepAwake", "https", "httpsCert", "httpsHost", "localNoPassword", "requireTxLock", "persistentTxInhibit", "mode", "mmdvmVia", "hotspotColorCode", "lookupNames", "radioIp", "serialPort", "audioDevice", "pollMs", "autoConnect", "uploadDmrGroup", "privateCalls",
   "privateTalkgroup", "skipEncrypted", "fmCalls", "fmOffset", "fmTalkgroup", "otherTalkgroup", "sourceTag", "talkgroupTag",
   "talkgroupGroup", "minDurationMs", "hangTimeMs", "preRollMs", "normalize", "maxGain", "keepLocal"];
 
