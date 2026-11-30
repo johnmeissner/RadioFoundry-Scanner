@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RadioFoundry Scanner</title>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #171b21; --panel2: #1e232b; --line: #2a313b; --text: #e6e9ee; --dim: #8b95a3;
+    --accent: #f0a63a; --ok: #3fb67a; --warn: #e0b341; --err: #e5534b; --blue: #5aa2e8;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-bottom: 1px solid var(--line);
+    background: var(--panel); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; letter-spacing: .3px; }
+  header h1 span { color: var(--accent); }
+  .pill { padding: 3px 10px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--panel2);
+    border: 1px solid var(--line); }
+  .pill.connected { color: var(--ok); border-color: #2c5c43; }
+  .pill.connecting { color: var(--warn); border-color: #5c4d2c; }
+  .pill.disconnected { color: var(--dim); }
+  .spacer { flex: 1; }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+    padding: 6px 12px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #1b1408; border-color: var(--accent); font-weight: 600; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; padding: 16px 20px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .8px; color: var(--dim); margin: 0 0 10px;
+    font-weight: 600; }
+  .stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .live { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; align-items: end; }
+  .live .big { font-size: 26px; font-weight: 600; font-family: var(--mono); }
+  .live .big.idle { color: var(--dim); font-size: 18px; font-family: inherit; font-weight: 400; }
+  .live .sub { color: var(--dim); }
+  .badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 4px; margin-left: 6px;
+    background: var(--panel2); border: 1px solid var(--line); color: var(--dim); vertical-align: middle; }
+  .badge.emerg { color: #fff; background: var(--err); border-color: var(--err); }
+  .badge.enc { color: var(--warn); border-color: #5c4d2c; }
+  .meter { height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; margin-top: 10px; }
+  .meter div { height: 100%; width: 0; background: linear-gradient(90deg, var(--ok), var(--warn) 75%, var(--err));
+    transition: width .15s; }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px; }
+  .kv div:nth-child(odd) { color: var(--dim); }
+  .kv div:nth-child(even) { font-family: var(--mono); overflow-wrap: anywhere; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 11px; color: var(--dim); font-weight: 600; text-transform: uppercase;
+    letter-spacing: .6px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.mono { font-family: var(--mono); white-space: nowrap; }
+  tr:hover td { background: var(--panel2); }
+  .st { font-size: 12px; white-space: nowrap; }
+  .st.sent { color: var(--ok); } .st.queued, .st.retrying { color: var(--warn); } .st.failed { color: var(--err); }
+  .st.skipped { color: var(--dim); }
+  .tablewrap { overflow-x: auto; max-height: 520px; overflow-y: auto; }
+  .play { padding: 2px 8px; font-size: 12px; }
+  .log { font-family: var(--mono); font-size: 12px; max-height: 260px; overflow-y: auto; }
+  .log div { padding: 1px 0; white-space: pre-wrap; }
+  .log .warn { color: var(--warn); } .log .error { color: var(--err); }
+  .log time { color: var(--dim); margin-right: 8px; }
+  .alert { border-radius: 8px; padding: 8px 12px; margin-top: 10px; font-size: 13px; }
+  .alert.err { background: #3a1d1c; color: #f3b1ac; } .alert.warn { background: #3a311c; color: #f0d595; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 12px; flex-wrap: wrap; }
+  .tabs button { font-size: 12px; padding: 4px 10px; }
+  .tabs button.on { border-color: var(--accent); color: var(--accent); }
+  .form { display: grid; grid-template-columns: 140px 1fr; gap: 8px 10px; align-items: center; }
+  .form label { color: var(--dim); font-size: 13px; }
+  .form .full { grid-column: 1 / -1; }
+  .help { grid-column: 1 / -1; color: var(--dim); font-size: 12px; margin-top: -4px; }
+  input, select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+    padding: 6px 8px; font: inherit; width: 100%; min-width: 0; }
+  input[type=checkbox] { width: auto; }
+  .server { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .muted { color: var(--dim); }
+  .saved { color: var(--ok); font-size: 12px; margin-left: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>RadioFoundry <span>Scanner</span></h1>
+  <span id="pill" class="pill disconnected">disconnected</span>
+  <span id="via" class="muted"></span>
+  <span class="spacer"></span>
+  <span id="queue" class="muted"></span>
+  <button id="btnConnect" class="primary">Connect</button>
+</header>
+
+<main>
+  <div class="stack">
+    <div class="card">
+      <h2>Now hearing</h2>
+      <div class="live">
+        <div>
+          <div id="liveMain" class="big idle">Quiet</div>
+          <div id="liveSub" class="sub"></div>
+        </div>
+        <div id="liveDur" class="big" style="text-align:right"></div>
+      </div>
+      <div class="meter"><div id="meter"></div></div>
+      <div id="alerts"></div>
+    </div>
+
+    <div class="card">
+      <h2>Calls</h2>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Time</th><th>From</th><th>To</th><th>Talkgroup</th><th>Len</th><th>Upload</th><th></th></tr></thead>
+          <tbody id="calls"><tr><td colspan="7" class="muted">No calls yet.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Log</h2>
+      <div id="log" class="log"></div>
+    </div>
+  </div>
+
+  <div class="stack">
+    <div class="card">
+      <h2>Radio</h2>
+      <div class="kv" id="radio"></div>
+    </div>
+
+    <div class="card">
+      <h2>Settings <span id="saved" class="saved"></span></h2>
+      <div class="tabs">
+        <button data-tab="conn" class="on">Connection</button>
+        <button data-tab="servers">Servers</button>
+        <button data-tab="rules">Upload rules</button>
+        <button data-tab="rec">Recording</button>
+      </div>
+
+      <div data-pane="conn">
+        <div class="form">
+          <label>Mode</label>
+          <select id="mode">
+            <option value="network">USB network (digital audio from the radio)</option>
+            <option value="serial">Serial port + PC sound card input</option>
+          </select>
+          <div class="help" id="modeHelp"></div>
+          <label class="net">Radio IP</label>
+          <input class="net" id="radioIp" placeholder="blank = find it" list="ipList">
+          <label class="ser">COM port</label>
+          <select class="ser" id="serialPort"></select>
+          <label class="ser">Audio input</label>
+          <select class="ser" id="audioDevice"></select>
+          <label>Poll every</label>
+          <input id="pollMs" type="number" min="50" step="10" placeholder="ms">
+          <label>Connect at start</label>
+          <div><input id="autoConnect" type="checkbox"></div>
+          <div class="full row">
+            <button id="btnSave">Save</button>
+            <button id="btnRefresh">Rescan devices</button>
+            <button id="btnNet" class="ser" title="Over the serial link: tell the radio to become a USB network adapter">Switch radio to USB network</button>
+          </div>
+        </div>
+        <datalist id="ipList"></datalist>
+      </div>
+
+      <div data-pane="servers" hidden>
+        <div id="servers"></div>
+        <div class="row">
+          <button id="btnAddServer">Add server</button>
+          <button id="btnSave2">Save</button>
+          <button id="btnRetry">Retry failed uploads</button>
+        </div>
+      </div>
+
+      <div data-pane="rules" hidden>
+        <div class="form">
+          <label>DMR group calls</label>
+          <div><input id="uploadDmrGroup" type="checkbox"> upload (talkgroup = DMR talkgroup)</div>
+          <label>DMR private calls</label>
+          <select id="privateCalls">
+            <option value="skip">Don't upload</option>
+            <option value="dst">Talkgroup = target radio ID</option>
+            <option value="fixed">One fixed talkgroup</option>
+          </select>
+          <label>Private talkgroup</label>
+          <input id="privateTalkgroup" type="number" min="0">
+          <label>Encrypted calls</label>
+          <div><input id="skipEncrypted" type="checkbox"> skip</div>
+          <label>FM (analog) calls</label>
+          <select id="fmCalls">
+            <option value="skip">Don't upload</option>
+            <option value="channel">Talkgroup = offset + channel number</option>
+            <option value="fixed">One fixed talkgroup</option>
+          </select>
+          <label>FM offset</label>
+          <input id="fmOffset" type="number" min="0">
+          <label>FM talkgroup</label>
+          <input id="fmTalkgroup" type="number" min="0">
+          <label>P25/NXDN fallback</label>
+          <input id="otherTalkgroup" type="number" min="0" placeholder="0 = skip calls without a talkgroup">
+          <label>Unit label</label>
+          <select id="sourceTag">
+            <option value="alias">Talker alias, else name</option>
+            <option value="name">Contact name, else alias</option>
+            <option value="none">None</option>
+          </select>
+          <label>Talkgroup tag</label>
+          <input id="talkgroupTag" placeholder="optional, for new talkgroups">
+          <label>Talkgroup group</label>
+          <input id="talkgroupGroup" placeholder="optional, for new talkgroups">
+          <div class="full row"><button id="btnSave3">Save</button></div>
+        </div>
+      </div>
+
+      <div data-pane="rec" hidden>
+        <div class="form">
+          <label>Shortest call</label>
+          <input id="minDurationMs" type="number" min="0" step="100" placeholder="ms">
+          <label>Hang time</label>
+          <input id="hangTimeMs" type="number" min="100" step="100" placeholder="ms">
+          <div class="help">A gap shorter than this, from the same caller to the same target, stays one call.</div>
+          <label>Pre-roll</label>
+          <input id="preRollMs" type="number" min="0" step="100" placeholder="ms">
+          <div class="help">Serial mode: audio kept from just before the radio reported the call.</div>
+          <label>Normalize level</label>
+          <div><input id="normalize" type="checkbox"> raise quiet calls, at most <input id="maxGain" type="number" min="1" step="0.5" style="width:70px"> ×</div>
+          <label>Keep copies</label>
+          <div><input id="keepLocal" type="checkbox"> save WAV + JSON of every call</div>
+          <div class="help" id="dataDir"></div>
+          <div class="full row"><button id="btnSave4">Save</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<audio id="player"></audio>
+<script>
+const $ = id => document.getElementById(id);
+let cfg = null, editing = false, devices = null, lastState = null;
+
+async function api(path, opts = {}) {
+  const o = Object.assign({ headers: { "X-RFS": "1" } }, opts);
+  if (o.body && typeof o.body !== "string") { o.body = JSON.stringify(o.body); o.headers["Content-Type"] = "application/json"; }
+  const r = await fetch(path, o);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const post = (p, b) => api(p, { method: "POST", body: b || {} });
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const mhz = hz => hz ? (hz / 1e6).toFixed(5) + " MHz" : "—";
+const secs = ns => (ns / 1e9).toFixed(1) + "s";
+const t = s => new Date(s).toLocaleTimeString();
+
+function who(m) {
+  if (m.mode === "fm") return esc(m.channelName || "FM");
+  let s = m.src ? String(m.src) : "?";
+  const tag = m.alias || m.srcName;
+  return esc(s) + (tag ? ` <span class="muted">${esc(tag)}</span>` : "");
+}
+function target(m) {
+  if (m.mode === "fm") return esc(mhz(m.rxHz));
+  const kind = m.group ? "TG " : "Private ";
+  return esc(kind + (m.dst || "?")) + (m.dstName ? ` <span class="muted">${esc(m.dstName)}</span>` : "");
+}
+
+function render(s) {
+  lastState = s;
+  const L = s.link;
+  $("pill").className = "pill " + L.state; $("pill").textContent = L.state;
+  $("via").textContent = L.via || "";
+  $("btnConnect").textContent = L.state === "disconnected" ? "Connect" : "Disconnect";
+  $("queue").textContent = `${s.queue.sent} sent · ${s.queue.pending} queued` + (s.queue.failed ? ` · ${s.queue.failed} failed` : "");
+
+  // live call
+  const lv = s.live;
+  if (lv) {
+    const m = lv.meta;
+    let main = m.mode === "fm" ? esc(m.channelName || mhz(m.rxHz)) :
+      `${esc(m.src || "…")} → ${m.group ? "TG " : ""}${esc(m.dst || "…")}`;
+    if (m.emergency) main += '<span class="badge emerg">EMERGENCY</span>';
+    if (m.encrypted) main += '<span class="badge enc">encrypted</span>';
+    $("liveMain").className = "big"; $("liveMain").innerHTML = main;
+    const parts = [];
+    if (m.alias || m.srcName) parts.push(esc(m.alias || m.srcName));
+    if (m.dstName) parts.push(esc(m.dstName));
+    parts.push(esc(m.mode.toUpperCase()) + " " + esc(mhz(m.rxHz)));
+    if (m.timeslot) parts.push("TS" + esc(m.timeslot) + (m.colorCode ? " CC" + esc(m.colorCode) : ""));
+    $("liveSub").innerHTML = parts.join(" · ");
+    $("liveDur").textContent = secs(lv.duration);
+  } else {
+    $("liveMain").className = "big idle";
+    $("liveMain").textContent = L.state === "connected" ? "Quiet — listening" : "Not connected";
+    $("liveSub").textContent = ""; $("liveDur").textContent = "";
+  }
+  const pct = lv ? Math.max(0, Math.min(100, (s.levelDb + 60) / 60 * 100)) : 0;
+  $("meter").style.width = pct + "%";
+  let al = "";
+  if (L.error && L.state !== "connected") al += `<div class="alert err">${esc(L.error)}</div>`;
+  if (L.warning) al += `<div class="alert warn">${esc(L.warning)}</div>`;
+  $("alerts").innerHTML = al;
+
+  // radio
+  const st = s.status, v = L.version || {};
+  const rows = [
+    ["Radio", v.board ? `${v.board} ${v.release || ""} ${v.git ? "(" + v.git + ")" : ""}` : "—"],
+    ["State", st.state || "—"],
+    ["Mode", (st.mode || "—").toUpperCase()],
+    ["Channel", st.vfo ? "VFO" : [st.zoneName, st.channelName].filter(Boolean).join(" / ") || "—"],
+    ["Frequency", mhz(st.rxHz)],
+    ["RSSI", st.rssi ? st.rssi + " dBm" : "—"],
+  ];
+  if (L.mode === "network") rows.push(["Audio frames", `${L.audioFrames}` + (L.audioLost ? ` (${L.audioLost} lost)` : "")]);
+  rows.push(["Polls", `${L.polls}` + (L.pollErrors ? ` (${L.pollErrors} errors)` : "")]);
+  if (st.last && st.last.src) rows.push(["Last heard", `${st.last.src} → ${st.last.group ? "TG " : ""}${st.last.dst}`]);
+  $("radio").innerHTML = rows.map(([k, v]) => `<div>${esc(k)}</div><div>${esc(v)}</div>`).join("");
+
+  // calls
+  if (s.calls && s.calls.length) {
+    $("calls").innerHTML = s.calls.map(c => {
+      let up;
+      if (c.skipped) up = `<span class="st skipped">skipped: ${esc(c.skipped)}</span>`;
+      else up = (c.uploads || []).map(u => `<div class="st ${esc(u.state)}" title="${esc(u.message || "")}">${esc(u.server)}: ${esc(u.state)}</div>`).join("");
+      const flags = (c.meta.emergency ? '<span class="badge emerg">EMRG</span>' : "") + (c.meta.encrypted ? '<span class="badge enc">ENC</span>' : "");
+      return `<tr><td class="mono">${esc(t(c.start))}</td><td>${who(c.meta)}${flags}</td><td>${target(c.meta)}</td>
+        <td>${c.talkgroup ? esc(c.talkgroup) + ' <span class="muted">' + esc(c.talkgroupLabel) + "</span>" : "—"}</td>
+        <td class="mono">${secs(c.duration)}</td><td>${up}</td>
+        <td><button class="play" data-id="${c.id}">▶</button></td></tr>`;
+    }).join("");
+  }
+  $("log").innerHTML = (s.log || []).map(l => `<div class="${esc(l.level)}"><time>${esc(t(l.at))}</time>${esc(l.text)}</div>`).join("");
+  if (!cfg) { cfg = s.config; fillForm(); }
+}
+
+// settings form
+const fields = ["mode", "radioIp", "serialPort", "audioDevice", "pollMs", "autoConnect", "uploadDmrGroup", "privateCalls",
+  "privateTalkgroup", "skipEncrypted", "fmCalls", "fmOffset", "fmTalkgroup", "otherTalkgroup", "sourceTag", "talkgroupTag",
+  "talkgroupGroup", "minDurationMs", "hangTimeMs", "preRollMs", "normalize", "maxGain", "keepLocal"];
+
+function fillDevices() {
+  if (!devices || !cfg) return;
+  const ports = devices.serialPorts || [];
+  $("serialPort").innerHTML = `<option value="">Find it automatically</option>` +
+    ports.map(p => `<option>${esc(p)}</option>`).join("") +
+    (cfg.serialPort && !ports.includes(cfg.serialPort) ? `<option>${esc(cfg.serialPort)}</option>` : "");
+  $("serialPort").value = cfg.serialPort || "";
+  $("audioDevice").innerHTML = (devices.audio || []).map(d => `<option value="${d.index}">${esc(d.name)}</option>`).join("");
+  $("audioDevice").value = String(cfg.audioDevice ?? -1);
+  $("ipList").innerHTML = (devices.radioIps || []).map(ip => `<option value="${esc(ip)}">`).join("");
+}
+
+function fillForm() {
+  for (const f of fields) {
+    const el = $(f); if (!el) continue;
+    if (el.type === "checkbox") el.checked = !!cfg[f]; else el.value = cfg[f] ?? "";
+  }
+  fillDevices(); modeChanged(); renderServers();
+  $("dataDir").textContent = "Data folder: " + (cfg.dataDir || "");
+}
+
+function readForm() {
+  const c = Object.assign({}, cfg);
+  for (const f of fields) {
+    const el = $(f); if (!el) continue;
+    if (el.type === "checkbox") c[f] = el.checked;
+    else if (el.type === "number" || f === "audioDevice") c[f] = Number(el.value || 0);
+    else c[f] = el.value.trim();
+  }
+  c.servers = readServers();
+  return c;
+}
+
+function modeChanged() {
+  const net = $("mode").value === "network";
+  document.querySelectorAll(".net").forEach(e => e.hidden = !net);
+  document.querySelectorAll(".ser").forEach(e => e.hidden = net);
+  $("modeHelp").textContent = net
+    ? "The radio is a USB network adapter. Audio is the radio's own decoded voice (USRP, UDP 32001); call data comes over UDP 3334. Needs firmware with USB network and USRP."
+    : "The radio is a COM port. Call data comes over the serial debug link; audio comes from the PC input wired to the radio's speaker/accessory jack.";
+}
+
+function renderServers() {
+  $("servers").innerHTML = (cfg.servers || []).map((s, i) => `
+    <div class="server" data-i="${i}">
+      <div class="form">
+        <label>Name</label><input data-k="name" value="${esc(s.name)}">
+        <label>Server URL</label><input data-k="url" value="${esc(s.url)}" placeholder="https://scanner.example.com">
+        <label>API key</label><input data-k="apiKey" type="password" value="${esc(s.apiKey)}">
+        <label>System ID</label><input data-k="systemId" type="number" min="1" value="${esc(s.systemId)}">
+        <label>System label</label><input data-k="systemLabel" value="${esc(s.systemLabel)}">
+        <label>Site</label><input data-k="site" value="${esc(s.site)}" placeholder="optional">
+        <label>Enabled</label><div><input data-k="enabled" type="checkbox" ${s.enabled ? "checked" : ""}></div>
+        <div class="full row">
+          <input data-test style="width:120px" type="number" min="1" placeholder="test TG">
+          <button data-act="test" data-i="${i}">Send test call</button>
+          <button data-act="del" data-i="${i}">Remove</button>
+          <span data-result class="muted"></span>
+        </div>
+      </div>
+    </div>`).join("") || '<p class="muted">No servers yet.</p>';
+}
+
+function readServers() {
+  return [...document.querySelectorAll("#servers .server")].map(div => {
+    const s = {};
+    div.querySelectorAll("[data-k]").forEach(el => {
+      const k = el.dataset.k;
+      s[k] = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value || 0) : el.value.trim();
+    });
+    return s;
+  });
+}
+
+async function save() {
+  const c = readForm();
+  try {
+    await post("/api/config", c);
+    cfg = c; $("saved").textContent = "saved"; setTimeout(() => $("saved").textContent = "", 2000);
+  } catch (e) { alert("Save failed: " + e.message); }
+}
+
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== b.dataset.tab);
+});
+["btnSave", "btnSave2", "btnSave3", "btnSave4"].forEach(id => $(id).onclick = save);
+$("mode").onchange = modeChanged;
+$("btnConnect").onclick = () => post(lastState && lastState.link.state !== "disconnected" ? "/api/disconnect" : "/api/connect");
+$("btnRefresh").onclick = loadDevices;
+$("btnNet").onclick = async () => {
+  if (!confirm("Tell the radio (connected over serial) to switch to USB network mode now?")) return;
+  try { await post("/api/network-mode"); cfg = null; } catch (e) { alert(e.message); }
+};
+$("btnRetry").onclick = async () => { const r = await post("/api/retry-failed"); alert(`${r.requeued} upload(s) queued again.`); };
+$("btnAddServer").onclick = () => {
+  cfg.servers = readServers();
+  cfg.servers.push({ name: "Server " + (cfg.servers.length + 1), url: "", apiKey: "", systemId: 1, systemLabel: "RadioFoundry", site: "", enabled: true });
+  renderServers();
+};
+$("servers").onclick = async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const i = Number(b.dataset.i);
+  if (b.dataset.act === "del") { cfg.servers = readServers(); cfg.servers.splice(i, 1); renderServers(); return; }
+  if (b.dataset.act === "test") {
+    const box = b.closest(".server"), res = box.querySelector("[data-result]");
+    const tg = box.querySelector("[data-test]").value;
+    if (!tg) { res.textContent = "Enter a talkgroup for the test call."; return; }
+    await save();
+    res.textContent = "Sending…";
+    try { const r = await post(`/api/test-upload?server=${i}&talkgroup=${tg}`); res.textContent = "Accepted: " + r.ok; }
+    catch (err) { res.textContent = "Failed: " + err.message; }
+  }
+};
+$("calls").onclick = e => {
+  const b = e.target.closest(".play"); if (!b) return;
+  const p = $("player"); p.src = `/api/calls/${b.dataset.id}/audio`; p.play();
+};
+
+async function loadDevices() { try { devices = await api("/api/devices"); fillDevices(); } catch (e) {} }
+async function tick() {
+  try { render(await api("/api/state")); } catch (e) { $("pill").className = "pill disconnected"; $("pill").textContent = "app not running"; }
+  setTimeout(tick, 500);
+}
+loadDevices(); tick();
+</script>
+</body>
+</html>
