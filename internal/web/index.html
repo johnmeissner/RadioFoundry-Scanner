@@ -141,16 +141,28 @@
           <select id="mode">
             <option value="network">USB network (digital audio from the radio)</option>
             <option value="serial">Serial port + PC sound card input</option>
+            <option value="mmdvm">MMDVM hotspot (PC decodes the DMR voice)</option>
           </select>
           <div class="help" id="modeHelp"></div>
+          <label class="hs">Hotspot via</label>
+          <select class="hs" id="mmdvmVia">
+            <option value="serial">COM port (programming cable or USB serial)</option>
+            <option value="network">USB network (UDP 3334)</option>
+          </select>
           <label class="net">Radio IP</label>
           <input class="net" id="radioIp" placeholder="blank = find it" list="ipList">
-          <label class="ser">COM port</label>
-          <select class="ser" id="serialPort"></select>
-          <label class="ser">Audio input</label>
-          <select class="ser" id="audioDevice"></select>
-          <label>Poll every</label>
-          <input id="pollMs" type="number" min="50" step="10" placeholder="ms">
+          <label class="com">COM port</label>
+          <select class="com" id="serialPort"></select>
+          <label class="snd">Audio input</label>
+          <select class="snd" id="audioDevice"></select>
+          <label class="hs">Frequency</label>
+          <input class="hs" id="hotspotMhz" placeholder="MHz, blank = the radio's current channel">
+          <label class="hs">Color code</label>
+          <select class="hs" id="hotspotColorCode"></select>
+          <label class="hs">Caller names</label>
+          <div class="hs"><input id="lookupNames" type="checkbox"> look up in the radio's DMR ID database</div>
+          <label class="poll">Poll every</label>
+          <input class="poll" id="pollMs" type="number" min="50" step="10" placeholder="ms">
           <label>Connect at start</label>
           <div><input id="autoConnect" type="checkbox"></div>
           <div class="full row">
@@ -311,7 +323,8 @@ function render(s) {
     ["RSSI", st.rssi ? st.rssi + " dBm" : "—"],
   ];
   if (L.mode === "network") rows.push(["Audio frames", `${L.audioFrames}` + (L.audioLost ? ` (${L.audioLost} lost)` : "")]);
-  rows.push(["Polls", `${L.polls}` + (L.pollErrors ? ` (${L.pollErrors} errors)` : "")]);
+  if (L.mode === "mmdvm") rows.push(["Bursts", `${L.polls}` + (L.audioLost ? ` (${L.audioLost} damaged voice frames)` : "")]);
+  else rows.push(["Polls", `${L.polls}` + (L.pollErrors ? ` (${L.pollErrors} errors)` : "")]);
   if (st.last && st.last.src) rows.push(["Last heard", `${st.last.src} → ${st.last.group ? "TG " : ""}${st.last.dst}`]);
   $("radio").innerHTML = rows.map(([k, v]) => `<div>${esc(k)}</div><div>${esc(v)}</div>`).join("");
 
@@ -333,7 +346,7 @@ function render(s) {
 }
 
 // settings form
-const fields = ["mode", "radioIp", "serialPort", "audioDevice", "pollMs", "autoConnect", "uploadDmrGroup", "privateCalls",
+const fields = ["mode", "mmdvmVia", "hotspotColorCode", "lookupNames", "radioIp", "serialPort", "audioDevice", "pollMs", "autoConnect", "uploadDmrGroup", "privateCalls",
   "privateTalkgroup", "skipEncrypted", "fmCalls", "fmOffset", "fmTalkgroup", "otherTalkgroup", "sourceTag", "talkgroupTag",
   "talkgroupGroup", "minDurationMs", "hangTimeMs", "preRollMs", "normalize", "maxGain", "keepLocal"];
 
@@ -354,6 +367,7 @@ function fillForm() {
     const el = $(f); if (!el) continue;
     if (el.type === "checkbox") el.checked = !!cfg[f]; else el.value = cfg[f] ?? "";
   }
+  $("hotspotMhz").value = cfg.hotspotFreqHz ? (cfg.hotspotFreqHz / 1e6).toFixed(5) : "";
   fillDevices(); modeChanged(); renderServers();
   $("dataDir").textContent = "Data folder: " + (cfg.dataDir || "");
 }
@@ -363,20 +377,29 @@ function readForm() {
   for (const f of fields) {
     const el = $(f); if (!el) continue;
     if (el.type === "checkbox") c[f] = el.checked;
-    else if (el.type === "number" || f === "audioDevice") c[f] = Number(el.value || 0);
+    else if (el.type === "number" || f === "audioDevice" || f === "hotspotColorCode") c[f] = Number(el.value || 0);
     else c[f] = el.value.trim();
   }
+  const mhzVal = parseFloat($("hotspotMhz").value);
+  c.hotspotFreqHz = mhzVal > 0 ? Math.round(mhzVal * 1e6) : 0;
   c.servers = readServers();
   return c;
 }
 
 function modeChanged() {
-  const net = $("mode").value === "network";
-  document.querySelectorAll(".net").forEach(e => e.hidden = !net);
-  document.querySelectorAll(".ser").forEach(e => e.hidden = net);
-  $("modeHelp").textContent = net
-    ? "The radio is a USB network adapter. Audio is the radio's own decoded voice (USRP, UDP 32001); call data comes over UDP 3334. Needs firmware with USB network and USRP."
-    : "The radio is a COM port. Call data comes over the serial debug link; audio comes from the PC input wired to the radio's speaker/accessory jack.";
+  const m = $("mode").value, hs = m === "mmdvm", viaNet = $("mmdvmVia").value === "network";
+  const show = (cls, on) => document.querySelectorAll("." + cls).forEach(e => e.hidden = !on);
+  show("net", m === "network" || (hs && viaNet));
+  show("com", m === "serial" || (hs && !viaNet));
+  show("snd", m === "serial");
+  show("ser", m === "serial");
+  show("hs", hs);
+  show("poll", !hs);
+  $("modeHelp").textContent = {
+    network: "The radio is a USB network adapter. Audio is the radio's own decoded voice (USRP, UDP 32001); call data comes over UDP 3334. Needs firmware with USB network and USRP.",
+    serial: "The radio is a COM port. Call data comes over the serial debug link; audio comes from the PC input wired to the radio's speaker/accessory jack.",
+    mmdvm: "The radio runs as a receive-only MMDVM hotspot and passes every DMR burst it hears; this program decodes the voice itself. No audio cable or USB audio needed (DM-32UV: the programming cable). DMR only; the radio's screen shows hotspot mode while connected."
+  }[m];
 }
 
 function renderServers() {
@@ -425,6 +448,9 @@ document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
 });
 ["btnSave", "btnSave2", "btnSave3", "btnSave4"].forEach(id => $(id).onclick = save);
 $("mode").onchange = modeChanged;
+$("mmdvmVia").onchange = modeChanged;
+$("hotspotColorCode").innerHTML = '<option value="-1">The radio\'s current channel</option>' +
+  Array.from({ length: 16 }, (_, i) => `<option value="${i}">CC ${i}</option>`).join("");
 $("btnConnect").onclick = () => post(lastState && lastState.link.state !== "disconnected" ? "/api/disconnect" : "/api/connect");
 $("btnRefresh").onclick = loadDevices;
 $("btnNet").onclick = async () => {

@@ -26,6 +26,7 @@ const (
 	CmdVersion  = 0x02
 	CmdGetView  = 0x09
 	CmdRadio    = 0x0A
+	CmdIDDB     = 0x1F
 	CmdError    = 0xFF
 	MaxRequest  = 64
 	MaxReply    = 1024

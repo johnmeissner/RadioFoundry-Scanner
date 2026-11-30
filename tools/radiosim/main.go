@@ -207,8 +207,46 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1", "address to answer on (network mode)")
 	usePty := flag.Bool("pty", false, "serial mode: serve the debug link on a pseudo-terminal (Linux)")
 	once := flag.Bool("once", false, "play the script once, then exit")
+	hot := flag.Bool("mmdvm", false, "be an MMDVM hotspot modem (with -pty: a DM-32UV on its programming cable)")
 	flag.Parse()
 	r := &radio{boot: time.Now()}
+
+	if *hot {
+		if *usePty {
+			f, path, err := openPty()
+			if err != nil {
+				log.Fatal(err)
+			}
+			fmt.Println(path)
+			os.Stdout.Sync()
+			runHotspot(r, func(b []byte) { f.Write(b) }, f.Read, *once)
+			return
+		}
+		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(*addr), Port: debuglink.UDPPort})
+		if err != nil {
+			log.Fatal(err)
+		}
+		var peer *net.UDPAddr
+		var pmu sync.Mutex
+		log.Printf("hotspot sim on %s UDP %d", *addr, debuglink.UDPPort)
+		runHotspot(r, func(b []byte) {
+			pmu.Lock()
+			p := peer
+			pmu.Unlock()
+			if p != nil {
+				conn.WriteToUDP(b, p)
+			}
+		}, func(b []byte) (int, error) {
+			n, src, err := conn.ReadFromUDP(b)
+			if err == nil {
+				pmu.Lock()
+				peer = src
+				pmu.Unlock()
+			}
+			return n, err
+		}, *once)
+		return
+	}
 
 	if *usePty {
 		f, path, err := openPty()

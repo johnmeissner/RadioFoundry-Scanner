@@ -14,15 +14,37 @@ RadioFoundry exposes call data over its **debug link** (the `GET_VIEW` `core` an
 caller and target IDs, group or private call, contact names, talker alias, encryption, emergency, RSSI,
 GPS). Decoded audio leaves the radio only as **USRP voice over UDP**, when the radio is a USB network
 adapter. Audio over the serial port is designed in the firmware but [not built yet](https://github.com/RadioFoundry/RadioFoundry/blob/main/docs/spec/usb-audio.md),
-so the program has two modes:
+so the program has three modes:
 
 | Mode | Call data | Audio | Needs |
 |---|---|---|---|
-| **USB network** (recommended) | debug link over UDP 3334 | the radio's own decoded audio, USRP on UDP 32001 | firmware with `CONFIG_USB_NETWORK` and `CONFIG_NET_USRP` |
+| **USB network** | debug link over UDP 3334 | the radio's own decoded audio, USRP on UDP 32001 | USB radio, firmware with `CONFIG_USB_NETWORK` and `CONFIG_NET_USRP` |
+| **MMDVM hotspot** | decoded from the DMR bursts (link control, embedded LC, talker alias) | decoded on the PC from the bursts (AMBE+2) | firmware with the hotspot (on by default); serial port or USB network |
 | **Serial** | debug link over the COM port | a PC sound card input wired to the radio's speaker or accessory audio | any RadioFoundry firmware with the debug link (on by default) |
 
-In network mode the audio is the vocoder's output, bit for bit, so it's the best quality and needs no
-cabling. Serial mode is for firmware without USRP, or radios without USB.
+In USB network mode the audio is the radio's vocoder output. In MMDVM hotspot mode the radio passes every DMR
+burst it hears and this program decodes the voice itself, so it works on radios without USB audio, such as the
+**DM-32UV** on its programming cable, with no audio wiring. Serial mode also covers FM, with an audio cable.
+
+### MMDVM hotspot mode (DM-32UV and other radios without USB audio)
+
+The radio runs as a **receive-only** MMDVM modem: the program sends GET_VERSION, SET_FREQ (RX = TX),
+SET_CONFIG (simplex, DMR, the color code), SET_MODE DMR and then GET_STATUS every 250 ms. It never sends DMR
+data, CW ID or anything else the radio would transmit.
+
+- **Frequency and color code** default to the radio's current channel (read over the debug link before the
+  hotspot starts); set them under Settings > Connection to listen elsewhere.
+- **Per call:** caller and target IDs, group or private call, encryption and emergency flags from the voice
+  header (BPTC(196,96), RS(12,9)); talker alias from the embedded link control; late-entry calls get their IDs
+  from the embedded LC or the terminator; caller names come from the radio's DMR ID database (debug link IDDB,
+  which the radio answers between hotspot frames).
+- **Voice** is decoded with a Go port of mbelib's AMBE+2 decoder, checked to match mbelib's output
+  (`THIRD_PARTY.md`).
+- DM-32UV: connect the programming cable, pick its COM port. The radio's screen shows hotspot mode while the
+  program is connected and returns to normal about 20 s after it disconnects.
+- Limits: DMR only (no FM in this mode). A simplex hotspot hears both timeslots of a repeater output on one
+  stream, so overlapping calls on the two slots would interfere; it suits a simplex frequency or one busy slot.
+  Talkgroup names from the codeplug aren't available in this mode (ThinLine labels new talkgroups "TG n").
 
 ### Getting the radio into USB network mode
 
@@ -99,8 +121,9 @@ release when you push a `v*` tag.
 
 ### Testing without a radio
 
-`tools/radiosim` imitates a RadioFoundry radio (debug link + USRP audio, or a serial pty on Linux) playing
-a script of calls; `tools/fakethinline` is a stand-in upload endpoint with ThinLine's validation rules.
+`tools/radiosim` imitates a RadioFoundry radio (debug link + USRP audio, or a serial pty on Linux; with
+`-mmdvm`, an MMDVM hotspot sending real DMR bursts with AMBE+2 voice, talker alias and ID lookups) playing a
+script of calls; `tools/fakethinline` is a stand-in upload endpoint with ThinLine's validation rules.
 
 ```
 go run ./tools/fakethinline -key test-key &
@@ -117,6 +140,9 @@ go run ./cmd/rfscanner      # radio IP 127.0.0.2, server http://127.0.0.1:3000, 
 | `internal/usrp` | USRP audio receiver |
 | `internal/audio` | sound card capture (winmm) for serial mode |
 | `internal/radio` | polling the radio's state and call data |
+| `internal/mmdvm` | the receive-only MMDVM hotspot session and the call tracker |
+| `internal/dmr` | DMR bursts: voice frames, link control, embedded LC, talker alias |
+| `internal/ambe` | AMBE+2 voice decoder (port of mbelib) |
 | `internal/recorder` | cutting audio into calls and attaching metadata |
 | `internal/thinline` | ThinLine `/api/call-upload` client |
 | `internal/app` | the connection, talkgroup mapping, the upload spool |
@@ -130,4 +156,5 @@ go run ./cmd/rfscanner      # radio IP 127.0.0.2, server http://127.0.0.1:3000, 
   RadioFoundry notes it's still to be confirmed against a live AllStar node.
 - Serial-mode audio capture uses the Windows waveIn API; device names are cut to 31 characters by Windows.
 
-MIT licensed.
+MIT licensed. The AMBE+2 decoder is ported from mbelib and the DMR interleave table is from DSD, both ISC
+licensed; see `THIRD_PARTY.md`.

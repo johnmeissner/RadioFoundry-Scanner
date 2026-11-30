@@ -151,6 +151,13 @@ func (a *Assembler) Tick(now time.Time) {
 	}
 }
 
+// End finishes the call in progress now (the radio said it ended: a terminator).
+func (a *Assembler) End(now time.Time) {
+	if a.open {
+		a.finish(now)
+	}
+}
+
 // Flush finishes everything now (on disconnect).
 func (a *Assembler) Flush() {
 	if a.open {

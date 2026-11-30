@@ -205,6 +205,9 @@ func FindSerialRadio() (string, error) {
 func (a *App) session(stop chan struct{}) error {
 	cfg := a.Store.Get()
 	a.setLink(func(l *LinkInfo) { *l = LinkInfo{State: StateConnecting, Mode: cfg.Mode} })
+	if cfg.Mode == "mmdvm" {
+		return a.sessionMMDVM(stop, cfg)
+	}
 
 	var (
 		client *debuglink.Client
@@ -286,16 +289,7 @@ func (a *App) session(stop chan struct{}) error {
 		a.Log.Warnf("radio: %s", warn)
 	}
 
-	opt := recorder.DefaultOptions()
-	opt.SampleRate = usrp.SampleRate
-	opt.MinDuration = time.Duration(cfg.MinDurationMs) * time.Millisecond
-	opt.HangTime = time.Duration(cfg.HangTimeMs) * time.Millisecond
-	if cfg.Mode == "serial" {
-		opt.PreRoll = time.Duration(cfg.PreRollMs) * time.Millisecond
-	} else {
-		opt.PreRoll = 0 // USRP frames only flow during calls
-	}
-	asm := recorder.New(opt, a.callFinished)
+	asm := recorder.New(recorderOptions(cfg), a.callFinished)
 	defer asm.Flush()
 
 	statusC := make(chan radio.Status, 4)
@@ -339,6 +333,19 @@ func (a *App) session(stop chan struct{}) error {
 			a.mu.Unlock()
 		}
 	}
+}
+
+func recorderOptions(cfg config.Config) recorder.Options {
+	opt := recorder.DefaultOptions()
+	opt.SampleRate = usrp.SampleRate
+	opt.MinDuration = time.Duration(cfg.MinDurationMs) * time.Millisecond
+	opt.HangTime = time.Duration(cfg.HangTimeMs) * time.Millisecond
+	if cfg.Mode == "serial" {
+		opt.PreRoll = time.Duration(cfg.PreRollMs) * time.Millisecond
+	} else {
+		opt.PreRoll = 0 // USRP frames and hotspot bursts only flow during calls
+	}
+	return opt
 }
 
 func (a *App) watchUSRP(rx *usrp.Receiver, stop chan struct{}) {

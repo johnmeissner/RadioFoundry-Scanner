@@ -14,12 +14,18 @@ import (
 // Config is everything the user can set.
 type Config struct {
 	// Connection
-	Mode        string `json:"mode"`        // "network" (USB network: USRP audio + debug link over UDP) or "serial"
+	Mode        string `json:"mode"`        // "network" (USB network: USRP audio + debug link over UDP), "serial", or "mmdvm"
 	RadioIP     string `json:"radioIp"`     // network mode; empty = find it
 	SerialPort  string `json:"serialPort"`  // serial mode, e.g. COM5; empty = find it
 	AudioDevice int    `json:"audioDevice"` // serial mode capture device, -1 = default
 	AutoConnect bool   `json:"autoConnect"` // connect at start-up
 	PollMs      int    `json:"pollMs"`      // debug link poll interval
+
+	// MMDVM hotspot mode: the radio passes the DMR bursts it hears, this program decodes the voice
+	MMDVMVia         string `json:"mmdvmVia"`         // "serial" (COM port / programming cable) or "network" (UDP 3334)
+	HotspotFreqHz    uint32 `json:"hotspotFreqHz"`    // 0 = the radio's current channel
+	HotspotColorCode int    `json:"hotspotColorCode"` // -1 = the radio's current channel
+	LookupNames      bool   `json:"lookupNames"`      // ask the radio's DMR ID database for callers' names
 
 	// Servers
 	Servers []thinline.Server `json:"servers"`
@@ -54,6 +60,7 @@ type Config struct {
 func Default() Config {
 	return Config{
 		Mode: "network", AudioDevice: -1, AutoConnect: true, PollMs: 150,
+		MMDVMVia: "serial", HotspotColorCode: -1, LookupNames: true,
 		Servers: []thinline.Server{{Name: "ThinLine", Enabled: true, SystemID: 1,
 			SystemLabel: "RadioFoundry"}},
 		UploadDMRGroup: true, PrivateCalls: "skip", SkipEncrypted: true,
@@ -104,8 +111,14 @@ func Open(path string) (*Store, error) {
 func (s *Store) fix() {
 	d := Default()
 	c := &s.cfg
-	if c.Mode != "serial" {
+	if c.Mode != "serial" && c.Mode != "mmdvm" {
 		c.Mode = "network"
+	}
+	if c.MMDVMVia != "network" {
+		c.MMDVMVia = "serial"
+	}
+	if c.HotspotColorCode < -1 || c.HotspotColorCode > 15 {
+		c.HotspotColorCode = -1
 	}
 	if c.PollMs < 50 {
 		c.PollMs = d.PollMs
