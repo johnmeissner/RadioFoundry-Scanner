@@ -104,6 +104,7 @@
       </div>
       <div class="meter"><div id="meter"></div></div>
       <div id="alerts"></div>
+      <div id="accessAlert"></div>
     </div>
 
     <div class="card">
@@ -135,6 +136,7 @@
         <button data-tab="servers">Servers</button>
         <button data-tab="rules">Upload rules</button>
         <button data-tab="rec">Recording</button>
+        <button data-tab="remote">Remote</button>
       </div>
 
       <div data-pane="conn">
@@ -231,6 +233,37 @@
         </div>
       </div>
 
+      <div data-pane="remote" hidden>
+        <div class="form">
+          <label>Other devices</label>
+          <div><input id="remoteOn" type="checkbox"> allow access from other devices (every network interface)</div>
+          <label>Port</label>
+          <input id="port" type="number" min="1" max="65535">
+          <label>HTTPS</label>
+          <div><input id="https" type="checkbox"> serve over HTTPS</div>
+          <label>Certificate</label>
+          <select id="httpsCert">
+            <option value="letsencrypt">Newest Let's Encrypt certificate in the certificate store</option>
+            <option value="self-signed">Self-signed (the browser warns)</option>
+          </select>
+          <label>Domain</label>
+          <input id="httpsHost" placeholder="optional: only certificates for this name, e.g. scanner.example.com">
+          <div class="help" id="certInfo"></div>
+          <label>This PC</label>
+          <div><input id="localNoPassword" type="checkbox"> no password needed on this PC (127.0.0.1)</div>
+          <div class="full row"><button id="btnSave5">Save</button></div>
+          <div class="help" id="urls"></div>
+          <label id="curLabel">Current password</label>
+          <input id="pwCur" type="password" autocomplete="current-password">
+          <label>New password</label>
+          <input id="pwNew" type="password" autocomplete="new-password" placeholder="at least 8 characters">
+          <label>Repeat</label>
+          <input id="pwNew2" type="password" autocomplete="new-password">
+          <div class="full row"><button id="btnPw">Set password</button><button id="btnLogout">Log out</button>
+            <span id="pwMsg" class="muted"></span></div>
+        </div>
+      </div>
+
       <div data-pane="rec" hidden>
         <div class="form">
           <label>Shortest call</label>
@@ -262,6 +295,7 @@ async function api(path, opts = {}) {
   const o = Object.assign({ headers: { "X-RFS": "1" } }, opts);
   if (o.body && typeof o.body !== "string") { o.body = JSON.stringify(o.body); o.headers["Content-Type"] = "application/json"; }
   const r = await fetch(path, o);
+  if (r.status === 401) { location.href = "/login"; throw new Error("log in first"); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
@@ -359,7 +393,8 @@ function render(s) {
 }
 
 // settings form
-const fields = ["requireTxLock", "persistentTxInhibit", "mode", "mmdvmVia", "hotspotColorCode", "lookupNames", "radioIp", "serialPort", "audioDevice", "pollMs", "autoConnect", "uploadDmrGroup", "privateCalls",
+function splitListen(l) { const i = l.lastIndexOf(":"); return [l.slice(0, i), l.slice(i + 1)]; }
+const fields = ["https", "httpsCert", "httpsHost", "localNoPassword", "requireTxLock", "persistentTxInhibit", "mode", "mmdvmVia", "hotspotColorCode", "lookupNames", "radioIp", "serialPort", "audioDevice", "pollMs", "autoConnect", "uploadDmrGroup", "privateCalls",
   "privateTalkgroup", "skipEncrypted", "fmCalls", "fmOffset", "fmTalkgroup", "otherTalkgroup", "sourceTag", "talkgroupTag",
   "talkgroupGroup", "minDurationMs", "hangTimeMs", "preRollMs", "normalize", "maxGain", "keepLocal"];
 
@@ -383,6 +418,9 @@ function fillForm() {
   $("hotspotMhz").value = cfg.hotspotFreqHz ? (cfg.hotspotFreqHz / 1e6).toFixed(5) : "";
   fillDevices(); modeChanged(); renderServers();
   $("dataDir").textContent = "Data folder: " + (cfg.dataDir || "");
+  const [lhost, lport] = splitListen(cfg.listen || "0.0.0.0:8095");
+  $("remoteOn").checked = !(lhost.startsWith("127.") || lhost === "localhost");
+  $("port").value = lport;
 }
 
 function readForm() {
@@ -393,6 +431,9 @@ function readForm() {
     else if (el.type === "number" || f === "audioDevice" || f === "hotspotColorCode") c[f] = Number(el.value || 0);
     else c[f] = el.value.trim();
   }
+  const [lhost] = splitListen(cfg.listen || "0.0.0.0:8095");
+  const keepHost = !(lhost === "0.0.0.0" || lhost.startsWith("127.") || lhost === "localhost") ? lhost : null;
+  c.listen = ($("remoteOn").checked ? (keepHost || "0.0.0.0") : "127.0.0.1") + ":" + (Number($("port").value) || 8095);
   const mhzVal = parseFloat($("hotspotMhz").value);
   c.hotspotFreqHz = mhzVal > 0 ? Math.round(mhzVal * 1e6) : 0;
   c.servers = readServers();
@@ -449,9 +490,18 @@ function readServers() {
 
 async function save() {
   const c = readForm();
+  const moved = c.listen !== cfg.listen || c.https !== cfg.https;
   try {
     await post("/api/config", c);
     cfg = c; $("saved").textContent = "saved"; setTimeout(() => $("saved").textContent = "", 2000);
+    if (moved) {
+      const port = splitListen(c.listen)[1];
+      const remote = !c.listen.startsWith("127.");
+      const host = location.hostname === "localhost" || location.hostname.startsWith("127.") || remote ? location.hostname : "127.0.0.1";
+      const url = `${c.https ? "https" : "http"}://${host}:${port}/`;
+      setTimeout(() => { location.href = url; }, 1500);
+      $("saved").textContent = "moving to " + url;
+    }
   } catch (e) { alert("Save failed: " + e.message); }
 }
 
@@ -459,7 +509,31 @@ document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
   document.querySelectorAll("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== b.dataset.tab);
 });
-["btnSave", "btnSave2", "btnSave3", "btnSave4"].forEach(id => $(id).onclick = save);
+["btnSave", "btnSave2", "btnSave3", "btnSave4", "btnSave5"].forEach(id => $(id).onclick = save);
+let access = null;
+async function loadAccess() {
+  try { access = await api("/api/access"); } catch (e) { return; }
+  $("urls").innerHTML = "Reach the dashboard at: " + access.urls.map(u => `<code>${esc(u)}</code>`).join(", ") +
+    (access.passwordSet ? "" : "<br><b>No password is set yet</b>: other devices can't log in until you set one.");
+  const ci = access.cert;
+  $("certInfo").innerHTML = ci ? `In use: <b>${esc(ci.subject)}</b> from ${esc(ci.issuer)}, valid to ${esc(new Date(ci.notAfter).toLocaleDateString())}` +
+    (ci.names && ci.names.length ? ` (${esc(ci.names.join(", "))})` : "") + `<br>${esc(ci.source)}` +
+    "<br>Let's Encrypt certificates are found in LocalMachine\\WebHosting, LocalMachine\\My and CurrentUser\\My (win-acme, Certify The Web) and re-checked every 6 hours." : "";
+  $("curLabel").hidden = $("pwCur").hidden = access.local || !access.passwordSet;
+  $("btnLogout").hidden = access.local;
+  const remote = access.listen && !access.listen.startsWith("127.") && !access.listen.startsWith("localhost");
+  $("accessAlert").innerHTML = remote && !access.passwordSet && access.local
+    ? '<div class="alert warn">Other devices can reach this dashboard but can\'t log in until you set a password (Settings &gt; Remote).</div>' : "";
+}
+$("btnPw").onclick = async () => {
+  if ($("pwNew").value !== $("pwNew2").value) { $("pwMsg").textContent = "The two passwords differ."; return; }
+  try {
+    await post("/api/password", { current: $("pwCur").value, new: $("pwNew").value });
+    $("pwMsg").textContent = "Password set."; $("pwCur").value = $("pwNew").value = $("pwNew2").value = "";
+    loadAccess();
+  } catch (e) { $("pwMsg").textContent = e.message; }
+};
+$("btnLogout").onclick = async () => { await post("/api/logout"); location.href = "/login"; };
 $("mode").onchange = modeChanged;
 $("mmdvmVia").onchange = modeChanged;
 $("hotspotColorCode").innerHTML = '<option value="-1">The radio\'s current channel</option>' +
@@ -504,7 +578,7 @@ async function tick() {
   try { render(await api("/api/state")); } catch (e) { $("pill").className = "pill disconnected"; $("pill").textContent = "app not running"; }
   setTimeout(tick, 500);
 }
-loadDevices(); tick();
+loadDevices(); loadAccess(); tick();
 </script>
 </body>
 </html>

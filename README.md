@@ -123,14 +123,35 @@ mono 16-bit), `audioName`, `audioType`.
 
 Settings, the log, the spool and recordings live in `%APPDATA%\RadioFoundryScanner`.
 
+## Remote access
+
+The dashboard listens on every network interface (port 8095) so you can run the radio from another computer or
+your phone, over your LAN or a VPN such as NetBird or WireGuard.
+
+- **Password.** Other devices must log in; until a password is set (Settings > Remote, on the PC itself) they get
+  only the login page and can't log in. The PC itself (127.0.0.1) doesn't need the password unless you untick
+  that. Passwords are stored as PBKDF2-SHA256 hashes; five wrong tries from one address lock it out for a while.
+  Sessions last 30 days; changing the password ends them all.
+- **API keys never leave the PC.** The browser sees them masked; saving the form keeps the stored key.
+- **HTTPS.** Tick HTTPS under Settings > Remote. By default the dashboard uses the **newest valid Let's Encrypt
+  certificate already on the PC**: from the Windows certificate store (`LocalMachine\WebHosting`,
+  `LocalMachine\My`, `CurrentUser\My`, where win-acme and Certify The Web put them), or certbot's
+  `/etc/letsencrypt/live` on Linux. The private key stays in the store: Windows makes the signatures, so
+  non-exportable keys work. Renewals are picked up within 6 hours, without a restart. Set **Domain** to choose
+  among several certificates. Open the dashboard by the certificate's name (e.g. `https://scanner.example.com:8095`):
+  by IP address the browser will warn about the name. With no usable Let's Encrypt certificate, or with
+  "Self-signed" chosen, the program makes its own.
+  - A key in `LocalMachine` is readable only by administrators and the account that created it. Run the program
+    as that account, or give your account read access: `certlm.msc` > the certificate > All Tasks > Manage
+    Private Keys.
+- Windows asks whether to let the program through the firewall the first time: allow the networks you'll use.
+- To keep it on this PC only, untick "allow access from other devices".
+
 ## Command line
 
 ```
-rfscanner.exe [-config path] [-listen 127.0.0.1:8095] [-no-browser] [-version]
+rfscanner.exe [-config path] [-listen 0.0.0.0:8095] [-no-browser] [-version]
 ```
-
-`-listen 0.0.0.0:8095` serves the dashboard to your LAN. It has no login and shows your API keys, so only
-do that on a network you trust.
 
 ## Building
 
@@ -172,7 +193,8 @@ go run ./cmd/rfscanner      # radio IP 127.0.0.2, server http://127.0.0.1:3000, 
 | `internal/thinline` | ThinLine `/api/call-upload` client |
 | `internal/txguard` | the command allowlist on the radio port |
 | `internal/app` | the connection, talkgroup mapping, the upload spool |
-| `internal/web` | the dashboard |
+| `internal/web` | the dashboard, login, HTTPS |
+| `internal/certstore` | finding the newest Let's Encrypt certificate (Windows store via CNG, certbot) |
 
 ## Limits
 

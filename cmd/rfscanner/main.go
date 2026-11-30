@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -52,18 +50,18 @@ func main() {
 	log.Printf("RadioFoundry Scanner %s", version)
 
 	a := app.New(store)
-	ln, err := net.Listen("tcp", cfg.Listen)
-	if err != nil {
-		log.Fatalf("dashboard on %s: %v (is RadioFoundry Scanner already running?)", cfg.Listen, err)
+	srv := web.NewServer(a)
+	if err := srv.Start(); err != nil {
+		log.Fatalf("%v (is RadioFoundry Scanner already running?)", err)
 	}
-	srv := &http.Server{Handler: web.Handler(a), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("dashboard: %v", err)
-		}
-	}()
-	url := "http://" + browserAddr(ln.Addr().String())
-	log.Printf("dashboard: %s", url)
+	urls := srv.URLs()
+	url := urls[0]
+	for _, u := range urls {
+		log.Printf("dashboard: %s", u)
+	}
+	if store.Get().PasswordHash == "" && len(urls) > 1 {
+		a.Log.Warnf("dashboard: other devices can't log in until you set a password (Settings > Remote)")
+	}
 	a.Start()
 	if !*noBrowser {
 		openBrowser(url)
@@ -77,17 +75,6 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)
-}
-
-func browserAddr(a string) string {
-	host, port, err := net.SplitHostPort(a)
-	if err != nil {
-		return a
-	}
-	if host == "0.0.0.0" || host == "::" || host == "" {
-		host = "127.0.0.1"
-	}
-	return net.JoinHostPort(host, port)
 }
 
 func openBrowser(url string) {

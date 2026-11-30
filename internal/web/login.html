@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RadioFoundry Scanner: log in</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0f1216; color: #e6e9ee;
+    font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
+  form { background: #171b21; border: 1px solid #2a313b; border-radius: 12px; padding: 28px; width: min(340px, 90vw); }
+  h1 { font-size: 18px; margin: 0 0 18px; font-weight: 600; }
+  h1 span { color: #f0a63a; }
+  input { width: 100%; box-sizing: border-box; background: #0f1216; color: #e6e9ee; border: 1px solid #2a313b;
+    border-radius: 6px; padding: 10px; font: inherit; }
+  button { margin-top: 14px; width: 100%; background: #f0a63a; color: #1b1408; border: 0; border-radius: 6px;
+    padding: 10px; font: inherit; font-weight: 600; cursor: pointer; }
+  #msg { color: #f3b1ac; font-size: 13px; min-height: 18px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<form id="f">
+  <h1>RadioFoundry <span>Scanner</span></h1>
+  <input id="pw" type="password" placeholder="Password" autocomplete="current-password" autofocus>
+  <button>Log in</button>
+  <div id="msg"></div>
+</form>
+<script>
+document.getElementById("f").onsubmit = async e => {
+  e.preventDefault();
+  const r = await fetch("/api/login", { method: "POST", headers: { "X-RFS": "1", "Content-Type": "application/json" },
+    body: JSON.stringify({ password: document.getElementById("pw").value }) });
+  if (r.ok) { location.href = "/"; return; }
+  const j = await r.json().catch(() => ({}));
+  document.getElementById("msg").textContent = j.error || "Login failed";
+};
+</script>
+</body>
+</html>

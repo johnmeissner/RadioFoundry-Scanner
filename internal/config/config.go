@@ -57,7 +57,12 @@ type Config struct {
 	DataDir       string  `json:"dataDir"`
 
 	// Web dashboard
-	Listen string `json:"listen"`
+	Listen          string `json:"listen"`          // 0.0.0.0:8095 = every interface; 127.0.0.1:8095 = this PC only
+	HTTPS           bool   `json:"https"`           // serve the dashboard over HTTPS
+	HTTPSCert       string `json:"httpsCert"`       // "letsencrypt": the newest Let's Encrypt certificate in the store; "self-signed"
+	HTTPSHost       string `json:"httpsHost"`       // optional: only certificates for this name
+	PasswordHash    string `json:"passwordHash"`    // set from the dashboard; never sent to the browser
+	LocalNoPassword bool   `json:"localNoPassword"` // this PC (127.0.0.1) doesn't need the password
 }
 
 // Default is a first run's configuration.
@@ -70,7 +75,7 @@ func Default() Config {
 		UploadDMRGroup: true, PrivateCalls: "skip", SkipEncrypted: true,
 		FMCalls: "channel", FMOffset: 90000, SourceTag: "alias",
 		MinDurationMs: 500, HangTimeMs: 700, PreRollMs: 400, Normalize: true, MaxGain: 8,
-		KeepLocal: true, Listen: "127.0.0.1:8095",
+		KeepLocal: true, Listen: "0.0.0.0:8095", LocalNoPassword: true, HTTPSCert: "letsencrypt",
 	}
 }
 
@@ -127,8 +132,11 @@ func (s *Store) fix() {
 	if c.PollMs < 50 {
 		c.PollMs = d.PollMs
 	}
-	if c.Listen == "" {
+	if c.Listen == "" || c.Listen == "127.0.0.1:8095" { // the old default: now every interface, behind the password
 		c.Listen = d.Listen
+	}
+	if c.HTTPSCert != "self-signed" {
+		c.HTTPSCert = "letsencrypt"
 	}
 	if c.MaxGain < 1 {
 		c.MaxGain = 1

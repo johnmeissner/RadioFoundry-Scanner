@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,9 +17,73 @@ import (
 //go:embed index.html
 var indexHTML []byte
 
+//go:embed login.html
+var loginHTML []byte
+
+// apiKeyMask stands in for a saved API key in what the browser sees; saving it back keeps the key.
+const apiKeyMask = "********"
+
+// publicConfig is the settings as the browser may see them: no API keys, no password hash.
+func publicConfig(c config.Config) config.Config {
+	c.PasswordHash = ""
+	for i := range c.Servers {
+		if c.Servers[i].APIKey != "" {
+			c.Servers[i].APIKey = apiKeyMask
+		}
+	}
+	return c
+}
+
 // Handler returns the dashboard's routes.
-func Handler(a *app.App) http.Handler {
+func Handler(a *app.App, s *Server) http.Handler {
+	au := s.auth
 	mux := http.NewServeMux()
+	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(loginHTML)
+	})
+	mux.HandleFunc("/api/login", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct{ Password string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if err := au.Login(w, r, body.Password); err != nil {
+			a.Log.Warnf("dashboard: login from %s refused: %v", clientIP(r), err)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		a.Log.Infof("dashboard: login from %s", clientIP(r))
+		writeJSON(w, ok())
+	})
+	mux.HandleFunc("/api/logout", func(w http.ResponseWriter, r *http.Request) {
+		au.Logout(w, r)
+		writeJSON(w, ok())
+	})
+	mux.HandleFunc("/api/access", func(w http.ResponseWriter, r *http.Request) {
+		cfg := a.Store.Get()
+		writeJSON(w, map[string]any{"local": au.Local(r), "listen": cfg.Listen, "https": cfg.HTTPS,
+			"passwordSet": cfg.PasswordHash != "", "localNoPassword": cfg.LocalNoPassword, "urls": s.URLs(),
+			"cert": s.CertInfo()})
+	})
+	mux.HandleFunc("/api/password", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct{ Current, New string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if err := au.SetPassword(w, r, body.Current, body.New); err != nil {
+			httpErr(w, err)
+			return
+		}
+		a.Log.Infof("dashboard: password changed from %s", clientIP(r))
+		writeJSON(w, ok())
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
@@ -29,14 +94,16 @@ func Handler(a *app.App) http.Handler {
 		w.Write(indexHTML)
 	})
 	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, a.State(100))
+		st := a.State(100)
+		st.Config = publicConfig(st.Config)
+		writeJSON(w, st)
 	})
 	mux.HandleFunc("/api/devices", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, app.ListDevices())
 	})
 	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
-			writeJSON(w, a.Store.Get())
+			writeJSON(w, publicConfig(a.Store.Get()))
 			return
 		}
 		var c config.Config
@@ -45,7 +112,25 @@ func Handler(a *app.App) http.Handler {
 			return
 		}
 		old := a.Store.Get()
-		c.DataDir = old.DataDir // not editable from the page
+		c.DataDir = old.DataDir           // not editable from the page
+		c.PasswordHash = old.PasswordHash // changed only through /api/password
+		for i := range c.Servers {        // the mask means "keep the saved key"
+			if c.Servers[i].APIKey == apiKeyMask {
+				c.Servers[i].APIKey = ""
+				for _, o := range old.Servers {
+					if o.Name == c.Servers[i].Name || (o.URL == c.Servers[i].URL && o.URL != "") {
+						c.Servers[i].APIKey = o.APIKey
+						break
+					}
+				}
+			}
+		}
+		if c.Listen != old.Listen {
+			if _, _, err := net.SplitHostPort(c.Listen); err != nil {
+				httpErr(w, fmt.Errorf("dashboard address %q: %v", c.Listen, err))
+				return
+			}
+		}
 		if err := a.Store.Set(c); err != nil {
 			httpErr(w, err)
 			return
@@ -59,6 +144,9 @@ func Handler(a *app.App) http.Handler {
 			}
 		}
 		writeJSON(w, map[string]string{"ok": "saved"})
+		if c.Listen != old.Listen || c.HTTPS != old.HTTPS || c.HTTPSCert != old.HTTPSCert || c.HTTPSHost != old.HTTPSHost {
+			go s.Apply()
+		}
 	})
 	post := func(path string, f func(r *http.Request) (any, error)) {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
@@ -108,7 +196,26 @@ func Handler(a *app.App) http.Handler {
 		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
 		w.Write(b)
 	})
-	return guard(mux)
+	return guard(requireAuth(au, a, mux))
+}
+
+// requireAuth lets this PC through (unless the setting says otherwise) and anyone else only with a session.
+func requireAuth(au *Auth, a *app.App, h http.Handler) http.Handler {
+	open := map[string]bool{"/login": true, "/api/login": true, "/api/logout": true}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if open[r.URL.Path] || au.Allowed(r) {
+			w.Header().Set("X-Frame-Options", "DENY")
+			h.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "log in first"})
+			return
+		}
+		http.Redirect(w, r, "/login", http.StatusFound)
+	})
 }
 
 // guard refuses cross-site POSTs (another web page in the browser poking the local API).
