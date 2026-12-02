@@ -96,7 +96,7 @@ dummy load is the safe way to bench-test.
 
 ## Setup
 
-1. Download `rfscanner.exe` from the [releases](../../releases) (or build it, below) and run it. Windows
+1. Download `rfscanner.exe` from the [latest release](../../releases/latest) (or build it, below) and run it. Windows
    may ask to allow it through the firewall: allow **private networks**, as the radio's audio comes in over
    UDP.
 2. In the dashboard, **Settings > Servers**: enter your ThinLine server URL (e.g.
@@ -203,8 +203,9 @@ GOOS=windows GOARCH=amd64 go build -ldflags "-s -w -H windowsgui" -o rfscanner.e
 go test ./...
 ```
 
-GitHub Actions builds `rfscanner.exe` on every push (see the workflow's artifacts) and attaches it to a
-release when you push a `v*` tag.
+GitHub Actions builds `rfscanner.exe` (and an ARM64 build) on every push to `main`. The version is in `VERSION`:
+when it names a version that hasn't been released yet, the build is published as release `v<VERSION>` with the exes
+and their SHA-256 sums; bump `VERSION` to release. Downloads: [releases](../../releases/latest).
 
 ### Testing without a radio
 
