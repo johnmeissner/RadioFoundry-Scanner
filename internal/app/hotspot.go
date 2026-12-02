@@ -111,10 +111,32 @@ func (a *App) sessionMMDVM(stop chan struct{}, cfg config.Config) error {
 	defer lockCheck.Stop()
 	a.Log.Infof("radio: %s: %s %s (%s)", desc, ver["board"], ver["release"]+" "+ver["git"], hs.Status().Version)
 
-	asm := recorder.New(recorderOptions(cfg), a.callFinished)
-	defer asm.Flush()
-	tr := mmdvm.NewTracker()
-	tr.FadeTolerance = time.Duration(cfg.FadeToleranceMs) * time.Millisecond
+	// One receiver per slot when the firmware sends both slots up (TS1 as DMR_DATA1): two calls at once, each its own
+	// recording. Otherwise the radio sends one call at a time, all as slot 2, and only rx[1] is used.
+	both := hs.Status().BothSlots
+	if both {
+		a.Log.Infof("radio: both timeslots are received (TS1 and TS2 recorded separately)")
+	} else {
+		a.Log.Infof("radio: one call at a time from either timeslot (this firmware doesn't send the slots apart)")
+	}
+	type slotRx struct {
+		tr   *mmdvm.Tracker
+		asm  *recorder.Assembler
+		open bool
+		info radio.CallInfo
+	}
+	var rx [2]*slotRx
+	for i := range rx {
+		rx[i] = &slotRx{tr: mmdvm.NewTracker(), asm: recorder.New(recorderOptions(cfg), a.callFinished)}
+		rx[i].tr.FadeTolerance = time.Duration(cfg.FadeToleranceMs) * time.Millisecond
+		defer rx[i].asm.Flush()
+	}
+	slotIndex := func(slot int) int {
+		if both && slot == 1 {
+			return 0
+		}
+		return 1
+	}
 	seen := map[string]time.Time{} // the same notice within 10 s is logged once (senders repeat alerts and checks)
 	names := newNameCache(hs, cfg.LookupNames)
 
@@ -122,10 +144,13 @@ func (a *App) sessionMMDVM(stop chan struct{}, cfg config.Config) error {
 		ColorCode: strconv.Itoa(cc)}
 	var lastMs uint32
 	var last radio.CallInfo
-	status := func(now time.Time, open bool, info radio.CallInfo) radio.Status {
+	status := func(i int, now time.Time, open bool, info radio.CallInfo) radio.Status {
 		st := base
 		st.At = now
 		st.State = "idle"
+		if both {
+			st.Timeslot = strconv.Itoa(i + 1)
+		}
 		if open {
 			st.State = "rx"
 			info.SrcName = names.get(info.Src)
@@ -134,14 +159,19 @@ func (a *App) sessionMMDVM(stop chan struct{}, cfg config.Config) error {
 		st.Last, st.LastMs = last, lastMs
 		return st
 	}
-	apply := func(evs []mmdvm.Event, now time.Time) {
+	apply := func(i int, evs []mmdvm.Event, now time.Time) {
+		r := rx[i]
 		for _, ev := range evs {
 			if ev.Notice != "" {
 				if cfg.DMRLog == "all" || (cfg.DMRLog == "messages" && ev.Important) {
-					if t, ok := seen[ev.Notice]; !ok || now.Sub(t) > 10*time.Second {
-						a.Log.Infof("DMR: %s", ev.Notice)
+					notice := ev.Notice
+					if both {
+						notice = fmt.Sprintf("TS%d %s", i+1, notice)
 					}
-					seen[ev.Notice] = now
+					if t, ok := seen[notice]; !ok || now.Sub(t) > 10*time.Second {
+						a.Log.Infof("DMR: %s", notice)
+					}
+					seen[notice] = now
 					if len(seen) > 200 {
 						seen = map[string]time.Time{}
 					}
@@ -152,20 +182,27 @@ func (a *App) sessionMMDVM(stop chan struct{}, cfg config.Config) error {
 				last = ev.Info
 				last.SrcName = names.get(ev.Info.Src)
 				lastMs = uint32(now.UnixMilli())
-				st := status(now, false, radio.CallInfo{})
-				asm.Status(st)
-				asm.End(now)
-				a.setStatus(st)
+				r.open = false
+				st := status(i, now, false, radio.CallInfo{})
+				r.asm.Status(st)
+				r.asm.End(now)
+				// The dashboard shows the call still going on the other slot, if there is one
+				if o := rx[1-i]; o.open {
+					a.setStatus(status(1-i, now, true, o.info))
+				} else {
+					a.setStatus(st)
+				}
 				continue
 			}
 			if ev.Info.Src != 0 {
 				names.want(ev.Info.Src)
 			}
-			st := status(now, true, ev.Info)
-			asm.Status(st)
+			r.open, r.info = true, ev.Info
+			st := status(i, now, true, ev.Info)
+			r.asm.Status(st)
 			a.setStatus(st)
 			if ev.Audio != nil {
-				asm.Audio(ev.Audio, true, now)
+				r.asm.Audio(ev.Audio, true, now)
 				a.setLevel(ev.Audio)
 			}
 		}
@@ -178,24 +215,34 @@ func (a *App) sessionMMDVM(stop chan struct{}, cfg config.Config) error {
 		case <-stop:
 			return nil
 		case b := <-hs.Bursts():
-			apply(tr.Burst(b), b.At)
+			i := slotIndex(b.Slot)
+			apply(i, rx[i].tr.Burst(b), b.At)
 		case <-lockCheck.C:
 			if core, err := viewOf(hs.Request, debuglink.SectionCore); err == nil {
 				a.keepLocked(hs.Request, core["txlim"], cfg)
 			}
 		case now := <-tick.C:
-			apply(tr.Tick(now), now)
-			asm.Tick(now)
+			var bursts, bad uint64
+			var cur *recorder.Call
+			for i, r := range rx {
+				apply(i, r.tr.Tick(now), now)
+				r.asm.Tick(now)
+				bursts += r.tr.Bursts
+				bad += r.tr.BadFrames
+				if c := r.asm.Current(); c != nil && (cur == nil || c.Start.After(cur.Start)) {
+					cur = c
+				}
+			}
 			if err := hs.Err(); err != nil {
 				return err
 			}
 			st := hs.Status()
 			a.mu.Lock()
-			a.link.Polls = tr.Bursts
-			a.link.AudioRx = tr.Bursts
-			a.link.AudioLost = tr.BadFrames
+			a.link.Polls = bursts
+			a.link.AudioRx = bursts
+			a.link.AudioLost = bad
 			a.link.AudioAt = st.At
-			if c := asm.Current(); c != nil {
+			if c := cur; c != nil {
 				a.live = &LiveCall{Start: c.Start, Dur: now.Sub(c.Start), Meta: c.Meta}
 			} else {
 				a.live = nil

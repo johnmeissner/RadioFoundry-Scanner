@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"log"
+	"os"
 	"sync"
 	"time"
 
@@ -23,6 +24,8 @@ type hotspotCall struct {
 	fadeAfter int              // superframe after which the signal fades for about a second (0: none)
 	gps       bool             // send a GPS Info embedded LC
 	data      func(h *hotspot) // instead of voice: data or signaling
+	slot      int              // 1 or 2 (0: 2)
+	overlap   []hotspotCall    // instead of one call: these at once, each on its slot
 }
 
 var hotspotScript = []hotspotCall{
@@ -41,6 +44,11 @@ var hotspotScript = []hotspotCall{
 		h.sendData(dmr.BuildPacket(dmr.DPFConfirmed, dmr.SAPIP, false, 3123456, 3222222,
 			dmr.TMSText(3123456, 3222222, "Copy, see you there"), dmr.TypeRate34)...)
 	}},
+	// A repeater busy on both slots: two calls heard at once
+	{overlap: []hotspotCall{
+		{src: 3123456, dst: 3100, group: true, alias: "N0CALL Joe", pitch: 30, superfr: 5, slot: 1},
+		{src: 3222222, dst: 91, group: true, alias: "KD9ABC Ann", pitch: 70, superfr: 4, slot: 2},
+	}},
 	{data: func(h *hotspot) {
 		h.sendData(dmr.BuildCSBK(dmr.CSBKOCallAlert, dmr.FIDMotorola, 0, 0, 3987654, 3123456))
 		h.sendData(dmr.BuildCSBK(dmr.CSBKOEmergency, dmr.FIDETSI, 0, 0, 3100, 3111111))
@@ -51,7 +59,7 @@ var hotspotScript = []hotspotCall{
 func (h *hotspot) sendData(fs ...dmr.Frame) {
 	for _, f := range fs {
 		time.Sleep(60 * time.Millisecond)
-		h.burst(0x40|f.Type, f.Burst)
+		h.burst(2, 0x40|f.Type, f.Burst)
 	}
 }
 
@@ -66,6 +74,7 @@ type hotspot struct {
 	rxHz   uint32
 	cc     byte
 	frames int
+	both   bool // the host asked for both slots (E0 04 D7 01)
 }
 
 func (h *hotspot) send(b []byte) {
@@ -130,7 +139,11 @@ func (h *hotspot) debug(f debuglink.Frame) []byte {
 func (h *hotspot) command(cmd byte, p []byte) {
 	switch cmd {
 	case 0x00:
-		h.send(mm(0x00, append([]byte{1}, "MMDVM RadioFoundry SIM-DM32 v26.11-sim"...)...))
+		desc := "MMDVM RadioFoundry SIM-DM32 v26.11-sim"
+		if os.Getenv("RADIOSIM_NO_SLOTS") == "" {
+			desc += " SLOTS1" // the firmware can send both slots up
+		}
+		h.send(mm(0x00, append([]byte{1}, desc...)...))
 	case 0x01:
 		h.mu.Lock()
 		state := byte(0)
@@ -161,14 +174,38 @@ func (h *hotspot) command(cmd byte, p []byte) {
 		h.mu.Unlock()
 		log.Printf("SET_MODE %v", p)
 		h.send(mm(0x70, cmd))
+	case 0xD7:
+		if os.Getenv("RADIOSIM_NO_SLOTS") != "" {
+			h.send(mm(0x7F, cmd, 1))
+			return
+		}
+		if len(p) != 1 || p[0] > 1 {
+			h.send(mm(0x7F, cmd, 4))
+			return
+		}
+		h.mu.Lock()
+		h.both = p[0] == 1
+		h.mu.Unlock()
+		log.Printf("both slots: %v", p[0] == 1)
+		h.send(mm(0x70, cmd))
 	case 0x18, 0x1A, 0x0A:
 		log.Fatalf("FAIL: the scanner sent command %02X (it would make the radio transmit)", cmd)
 	}
 }
 
-func (h *hotspot) burst(control byte, data []byte) {
+// slotCmd is the command a burst of the slot goes up with: DMR_DATA1 / DMR_LOST1 only after the host asked for both.
+func (h *hotspot) slotCmd(slot int, data1, data2 byte) byte {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if slot == 1 && h.both {
+		return data1
+	}
+	return data2
+}
+
+func (h *hotspot) burst(slot int, control byte, data []byte) {
 	p := append(append([]byte{control}, data...), 0x00, 0x60) // + RSSI, big endian
-	h.send(mm(0x1A, p...))
+	h.send(mm(h.slotCmd(slot, 0x18, 0x1A), p...))
 }
 
 // play runs the hotspot script once the host has put the modem in DMR mode.
@@ -210,12 +247,29 @@ func lcBytes(c hotspotCall) [9]byte {
 }
 
 func (h *hotspot) playCall(c hotspotCall) {
+	if len(c.overlap) > 0 {
+		var wg sync.WaitGroup
+		for i, o := range c.overlap {
+			wg.Add(1)
+			go func(o hotspotCall, delay time.Duration) {
+				defer wg.Done()
+				time.Sleep(delay) // the two slots alternate on air, 30 ms apart
+				h.playCall(o)
+			}(o, time.Duration(i)*(30*time.Millisecond+500*time.Millisecond))
+		}
+		wg.Wait()
+		return
+	}
+	slot := c.slot
+	if slot == 0 {
+		slot = 2
+	}
 	if c.data != nil {
 		log.Printf("hotspot data")
 		c.data(h)
 		return
 	}
-	log.Printf("hotspot call: %d -> %d alias %q pitch %.0f Hz fade %v", c.src, c.dst, c.alias, ambe.PitchHz(c.pitch), c.fadeAfter > 0)
+	log.Printf("hotspot call TS%d: %d -> %d alias %q pitch %.0f Hz fade %v", slot, c.src, c.dst, c.alias, ambe.PitchHz(c.pitch), c.fadeAfter > 0)
 	lc := lcBytes(c)
 	t := time.NewTicker(60 * time.Millisecond)
 	defer t.Stop()
@@ -224,11 +278,11 @@ func (h *hotspot) playCall(c hotspotCall) {
 			<-t.C
 			b := make([]byte, 33)
 			dmr.EncodeFullLC(b, lc, dmr.MaskVoiceHeader)
-			h.burst(0x41, b)
+			h.burst(slot, 0x41, b)
 		}
 		if c.enc {
 			<-t.C
-			h.burst(0x40, make([]byte, 33))
+			h.burst(slot, 0x40, make([]byte, 33))
 		}
 	}
 	// embedded LCs to rotate through: the call's LC, then the talker alias parts
@@ -244,7 +298,7 @@ func (h *hotspot) playCall(c hotspotCall) {
 		if c.fadeAfter > 0 && sf == c.fadeAfter {
 			// the signal drops: nothing for 500 ms, the radio reports DMR_LOST, more silence, then voice again
 			time.Sleep(500 * time.Millisecond)
-			h.send(mm(0x1B))
+			h.send(mm(h.slotCmd(slot, 0x19, 0x1B)))
 			time.Sleep(600 * time.Millisecond)
 		}
 		emb := dmr.EncodeEmbeddedLC(embs[sf%len(embs)])
@@ -263,13 +317,13 @@ func (h *hotspot) playCall(c hotspotCall) {
 					dmr.PutEmbeddedFragment(b, emb[32*(pos-1):32*pos])
 				}
 			}
-			h.burst(control, b)
+			h.burst(slot, control, b)
 		}
 	}
 	<-t.C
 	b := make([]byte, 33)
 	dmr.EncodeFullLC(b, lc, dmr.MaskTerminator)
-	h.burst(0x42, b)
+	h.burst(slot, 0x42, b)
 }
 
 func runHotspot(r *radio, write func([]byte), read func([]byte) (int, error), once bool) {

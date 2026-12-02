@@ -54,8 +54,14 @@ data, CW ID or anything else the radio would transmit.
   line in the log says how much was bridged, e.g. `[1 fade(s) bridged, 1.0s, 3 damaged voice frames concealed]`.
   If the voice that comes back is from someone else, it's a new call. In USB network and serial modes the same
   setting joins a DMR call that drops and resumes with the same caller and target.
-- Limits: DMR only (no FM in this mode). A simplex hotspot hears both timeslots of a repeater output on one
-  stream, so overlapping calls on the two slots would interfere; it suits a simplex frequency or one busy slot.
+- Both timeslots: a hotspot hears both slots of a repeater output, but standard MMDVM simplex passes up one
+  call at a time, all labeled slot 2. Firmware with RadioFoundry's both-slots uplink (description ending in
+  `SLOTS1`; the `dual-slot-uplink` branch of [the firmware fork](https://github.com/johnmeissner/RadioFoundry/tree/dual-slot-uplink))
+  sends slot 1 apart. The scanner turns that on when the radio offers it: calls on TS1 and TS2 are recorded and
+  uploaded separately, even when they overlap, and the log and call list show the slot. The log says which way it
+  runs at connect. The request (MMDVM command `D7`) only chooses how received bursts are labeled, and the
+  transmit guard allows nothing else.
+- Limits: DMR only (no FM in this mode).
   Talkgroup names from the codeplug aren't available in this mode (ThinLine labels new talkgroups "TG n").
 
 ### Getting the radio into USB network mode

@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,8 +28,12 @@ const (
 	CmdDMRLost1   = 0x19
 	CmdDMRData2   = 0x1A
 	CmdDMRLost2   = 0x1B
-	CmdACK        = 0x70
-	CmdNAK        = 0x7F
+	// CmdBothSlots is RadioFoundry's extension (its docs/spec/mmdvm-protocol.md 6.6): E0 04 D7 01 sends slot 1 up
+	// as DMR_DATA1 / DMR_LOST1, so both slots of a repeater are heard at once. Announced by " SLOTS1" in the
+	// GET_VERSION description; it only chooses how received bursts are labeled.
+	CmdBothSlots = 0xD7
+	CmdACK       = 0x70
+	CmdNAK       = 0x7F
 
 	ModeIdle = 0x00
 	ModeDMR  = 0x02
@@ -58,6 +63,8 @@ func (b Burst) IsVoice() bool { return b.Control == 0x20 || (b.Control >= 1 && b
 type Config struct {
 	RxHz      uint32
 	ColorCode byte
+	// SingleSlot keeps the standard uplink even when the firmware offers both slots.
+	SingleSlot bool
 }
 
 // Status is the latest GET_STATUS answer.
@@ -66,6 +73,18 @@ type Status struct {
 	Flags   byte
 	At      time.Time
 	Version string
+	// BothSlots: the radio sends each slot up on its own (the firmware's both-slots uplink is on).
+	BothSlots bool
+}
+
+// AnnouncesBothSlots reports whether a GET_VERSION description offers the both-slots uplink.
+func AnnouncesBothSlots(version string) bool {
+	for _, w := range strings.Fields(version) {
+		if strings.HasPrefix(w, "SLOTS") && len(w) > 5 {
+			return true
+		}
+	}
+	return false
 }
 
 // Session runs the hotspot over a transport.
@@ -136,6 +155,14 @@ func Start(t debuglink.Transport, cfg Config) (*Session, error) {
 	if err := s.command(CmdSetMode, []byte{ModeDMR}); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("SET_MODE DMR: %w", err)
+	}
+	// Both slots when the firmware offers it; without it the radio sends one call at a time, all labeled slot 2.
+	if AnnouncesBothSlots(ver) && !cfg.SingleSlot {
+		if err := s.command(CmdBothSlots, []byte{0x01}); err == nil {
+			s.mu.Lock()
+			s.status.BothSlots = true
+			s.mu.Unlock()
+		}
 	}
 	s.wg.Add(1)
 	go s.poller()
@@ -239,6 +266,7 @@ func (s *Session) poller() {
 	defer s.wg.Done()
 	t := time.NewTicker(250 * time.Millisecond)
 	defer t.Stop()
+	polls := 0
 	for {
 		select {
 		case <-s.stop:
@@ -246,8 +274,13 @@ func (s *Session) poller() {
 		case <-t.C:
 			s.write(Encode(CmdGetStatus))
 			s.mu.Lock()
-			last := s.status.At
+			last, both := s.status.At, s.status.BothSlots
 			s.mu.Unlock()
+			// The radio turns it off when its session ends (a reboot, its 20 s timeout): asked again now and then.
+			// It's idempotent, and its ACK is just dropped.
+			if polls++; both && polls%40 == 0 {
+				s.write(Encode(CmdBothSlots, 0x01))
+			}
 			if !last.IsZero() && time.Since(last) > 3*time.Second {
 				s.mu.Lock()
 				if s.err == nil {

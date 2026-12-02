@@ -88,6 +88,12 @@ func Check(b []byte, allowRelease bool) error {
 				return nil
 			}
 			return fmt.Errorf("txguard: refused MMDVM SET_MODE %x", b[3:])
+		case 0xD7:
+			// RadioFoundry's both-slots uplink: only how received bursts are labeled (slot 1 or 2)
+			if len(b) == 4 && (b[3] == 0x00 || b[3] == 0x01) {
+				return nil
+			}
+			return fmt.Errorf("txguard: refused MMDVM both-slots %x", b[3:])
 		}
 		return fmt.Errorf("txguard: refused MMDVM command %02X", b[2])
 	case b[0] == debuglink.SOF1 && b[1] == debuglink.SOF2:

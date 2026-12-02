@@ -267,6 +267,9 @@ func describe(m recorder.Meta) string {
 			kind = "private"
 		}
 		s := fmt.Sprintf("DMR %d -> %s %d", m.Src, kind, m.Dst)
+		if m.Timeslot != "" {
+			s = "DMR TS" + m.Timeslot + s[3:]
+		}
 		if t := firstNonEmpty(m.Alias, m.SrcName); t != "" {
 			s += " (" + t + ")"
 		}

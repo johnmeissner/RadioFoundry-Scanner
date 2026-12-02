@@ -13,6 +13,7 @@ func dl(cmd byte, p ...byte) []byte { return debuglink.Encode(cmd, 1, p) }
 func TestAllowed(t *testing.T) {
 	ok := [][]byte{
 		mm(0x00), mm(0x01), mm(0x02, make([]byte, 23)...), mm(0x03, 0x02), mm(0x03, 0x00), mm(0x04, make([]byte, 14)...),
+		mm(0xD7, 0x01), mm(0xD7, 0x00),
 		dl(debuglink.CmdVersion), dl(debuglink.CmdGetView, 3), dl(debuglink.CmdIDDB, 1, 2, 3, 4), dl(debuglink.CmdPing, 9),
 		dl(debuglink.CmdRadio, 35, 1, 0), dl(debuglink.CmdRadio, 24, 5, 1, 0), dl(debuglink.CmdRadio, 25, 1),
 	}
@@ -31,6 +32,10 @@ func TestRefused(t *testing.T) {
 		"DMR_START":          mm(0x1D, 1),
 		"DMR_SHORTLC":        mm(0x1C, make([]byte, 9)...),
 		"SET_MODE POCSAG":    mm(0x03, 0x06),
+		"both slots, bad":    mm(0xD7, 0x02),
+		"both slots, long":   mm(0xD7, 0x01, 0x00),
+		"SFR debug":          mm(0xD5, 0x00, 0x00),
+		"split duplex role":  mm(0xD6, 0x01, 0x01),
 		"two frames":         append(mm(0x01), mm(0x1A, make([]byte, 34)...)...),
 		"debug PTT":          dl(0x07, 1),
 		"debug KEY":          dl(0x06, 1, 0),
